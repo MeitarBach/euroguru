@@ -3,6 +3,7 @@ import { useGate } from './authContext';
 import usePrefsSynced from './usePrefsSynced';
 import { prefChanged } from '../lib/prefs';
 import { FREE_WATCH_LIMIT } from '../lib/gate';
+import { track } from '../lib/analytics';
 
 const STORAGE_KEY = 'euroguru.liveGroups';
 // Which group is open is this device's business, so it is not synced.
@@ -99,6 +100,7 @@ export default function useWatchGroups() {
             return false;
         }
         save(groups.map(g => (g.id === groupId ? { ...g, keys: [...g.keys, key] } : g)));
+        track('watchlist_player_added', { watched: allKeys.length + (allKeys.includes(key) ? 0 : 1) });
         return true;
     }, [groups, allKeys, atLimit, unlock, save]);
 
@@ -174,6 +176,7 @@ export default function useWatchGroups() {
         group.captain = group.keys.includes(roles.captain) && !group.bench.includes(roles.captain) ? roles.captain : null;
         save([...groups, group]);
         select(group.id);
+        track('watchlist_created', { players: group.keys.length, from_invite: Boolean(roles.bench || roles.captain) });
         return group.id;
     }, [groups, allKeys, locked, unlock, save, select]);
 

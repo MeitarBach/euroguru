@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Lock, Check } from 'lucide-react';
 import { useGate } from '../hooks/authContext';
 import { accountBenefits } from '../lib/gate';
+import { track } from '../lib/analytics';
 
 /**
  * The sign-in pitch shown where a signed-out preview ends.
@@ -11,6 +12,8 @@ import { accountBenefits } from '../lib/gate';
  */
 export function GateWall({ title }) {
     const { unlock } = useGate();
+    // Where signed-out visitors run into the wall, and how often that turns into a signup.
+    useEffect(() => { track('gate_wall_viewed', { title }); }, [title]);
     return (
         <div className="mx-auto max-w-sm text-center px-4">
             <div className="mx-auto mb-3 w-10 h-10 rounded-full flex items-center justify-center

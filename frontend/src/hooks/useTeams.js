@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './authContext';
+import { track } from '../lib/analytics';
 import {
     listTeams, createTeam, saveLineup, renameTeam, deleteTeam, cleanLineup, lineupOps, inRoundRefusal,
     TEAM_LIMIT, STARTERS, BENCH, EMPTY_LINEUP,
@@ -121,7 +122,10 @@ export default function useTeams({ lock, notify, inRound } = {}) {
     }, [userId, locked, lockedRound, replace, say]);
 
     // The rules are lib/teams.js's lineupOps; each refuses with a reason through `say`.
-    const change = useCallback((op) => (teamId, key, arg) => edit(teamId, (l) => lineupOps(say)[op](l, key, arg)), [edit, say]);
+    const change = useCallback((op) => (teamId, key, arg) => {
+        track('team_lineup_changed', { action: op });
+        return edit(teamId, (l) => lineupOps(say)[op](l, key, arg));
+    }, [edit, say]);
     const add = useMemo(() => change('add'), [change]);
     const remove = useMemo(() => change('remove'), [change]);
     const toggle = useMemo(() => change('toggle'), [change]);
@@ -156,6 +160,7 @@ export default function useTeams({ lock, notify, inRound } = {}) {
             const row = await createTeam(cleanName(name, `Team ${latest.current.length + 1}`), lineup);
             apply(list => [...list, row]);
             select(row.id);
+            track('team_created', { players: lineup.keys.length, teams: latest.current.length + 1 });
             return row.id;
         } catch (e) {
             say(e.hint === 'team_cap' ? `You can have up to ${TEAM_LIMIT} teams` : `Couldn't create the team: ${e.message}`);
@@ -174,6 +179,7 @@ export default function useTeams({ lock, notify, inRound } = {}) {
     const destroy = useCallback((teamId) => {
         const before = latest.current;
         apply(list => list.filter(t => t.id !== teamId));
+        track('team_deleted');
         deleteTeam(teamId).catch(e => { apply(() => before); say(`Couldn't delete: ${e.message}`); });
     }, [apply, say]);
 
