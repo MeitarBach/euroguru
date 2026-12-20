@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listMessages, postMessage, deleteMessage, getRealtime, MESSAGE_MAX } from '../lib/rooms';
+import { track } from '../lib/analytics';
 
 // Messages kept on screen; older ones scroll away.
 const KEEP = 200;
@@ -76,6 +77,7 @@ export default function useRoomChat(roomId, { notify } = {}) {
         try {
             const row = await postMessage(roomId, text);
             merge(roomId, [row]);
+            track('room_message_sent', { length: text.length });
             return true;
         } catch (e) {
             notifyRef.current?.(e.message);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Analytics } from '@vercel/analytics/react';
 import Sidebar from './components/Sidebar';
 import MobileNav from './components/MobileNav';
@@ -13,6 +13,7 @@ import TeamsView from './components/TeamsView';
 import { PlayerDetailProvider } from './hooks/usePlayerDetail';
 import { AuthProvider } from './hooks/useAuth';
 import { readRoomCode } from './lib/rooms';
+import { track, setContext } from './lib/analytics';
 
 const opensLive = () => new URLSearchParams(window.location.search).has('join') || Boolean(readRoomCode());
 
@@ -36,9 +37,15 @@ function App() {
       if (intent) setLiveIntent({ ...intent });
     }
     if (tab === 'recs') setRecsIntent(intent);
+    if (tab !== activeTab) track('tab_viewed', { tab, previous_tab: activeTab });
     setActiveTab(tab);
     window.scrollTo(0, 0);
   };
+
+  // Every event carries the tab it happened on.
+  useEffect(() => { setContext({ tab: activeTab }); }, [activeTab]);
+  // The tab the visit landed on, once.
+  useEffect(() => { track('tab_viewed', { tab: activeTab, previous_tab: null, landing: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     // AuthProvider is outermost because the sidebar and the header both read the

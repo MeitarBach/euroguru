@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useMemo } from 'react';
 import PlayerDetailView from '../components/PlayerDetailView';
 import { PlayerDetailContext } from './playerDetailContext';
+import { track } from '../lib/analytics';
 
 /**
  * One player-detail modal for the whole app, openable from anywhere.
@@ -18,6 +19,7 @@ export function PlayerDetailProvider({ children }) {
 
     const openPlayer = useCallback((name, season) => {
         if (!name) return;
+        track('player_opened', { player: name, season });
         setTarget({ name, season });
     }, []);
 

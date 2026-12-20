@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from './authContext';
+import { track } from '../lib/analytics';
 import { getNickname, saveNickname } from '../lib/teams';
 import {
     myRooms, publicRooms, createRoom, updateRoom, closeRoom, roomBoard, roomPreview, joinRoom,
@@ -158,13 +159,13 @@ export default function useRooms({ notify } = {}) {
      */
     const join = useCallback((room, teamIds, code = null) => act(
         () => joinRoom({ id: room.id, code: code ?? room.code ?? room.invite_code ?? null, teamIds }),
-        () => { reload(); refreshBoard(); },
+        () => { track('room_joined', { teams: teamIds?.length ?? 0, visibility: room.visibility ?? null, via_invite: Boolean(code ?? room.code ?? room.invite_code) }); reload(); refreshBoard(); },
     ), [act, reload, refreshBoard]);
 
     /** A new room, yours; resolves to its id. */
     const create = useCallback((name, visibility = 'private') => act(
         () => createRoom(String(name ?? '').trim().slice(0, ROOM_NAME_MAX) || 'Watch Room', visibility),
-        () => reload(),
+        () => { track('room_created', { visibility }); reload(); },
     ), [act, reload]);
 
     const update = useCallback((id, fields) => act(

@@ -24,7 +24,20 @@ export default defineConfig({
     // browser never makes a cross-origin call. vercel.json has the matching rewrite.
     // (The live game feed, on live.euroleague.net, always sends the header and is
     // read directly.)
+    //
+    // /ingest is PostHog, same-origin so ad blockers let it through; vercel.json has
+    // the production rewrites. Only used with VITE_POSTHOG_DEBUG=1 (src/lib/analytics.js).
     proxy: {
+      '/ingest/static': {
+        target: 'https://us-assets.i.posthog.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/ingest/, ''),
+      },
+      '/ingest': {
+        target: 'https://us.i.posthog.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/ingest/, ''),
+      },
       '/api': {
         target: 'http://localhost:8000',
         changeOrigin: true,

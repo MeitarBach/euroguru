@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { auth } from '../lib/auth';
 import { AuthContext } from './authContext';
 import AuthModal from '../components/AuthModal';
+import { track, identify } from '../lib/analytics';
 
 /**
  * Session state for the whole app, plus the one sign-in modal.
@@ -24,13 +26,28 @@ export function AuthProvider({ children }) {
     // Only ever true while a configured client is still reporting its first session.
     const [loading, setLoading] = useState(Boolean(auth));
 
+    // Who was signed in before the latest auth event, so a sign-in is counted once:
+    // auth-js re-emits SIGNED_IN when a tab regains focus, which is not a new sign-in.
+    const prevUserId = useRef(undefined);
+
     useEffect(() => {
         if (!auth) return;
 
         // One subscription does both jobs: auth-js emits INITIAL_SESSION on
         // subscribe, which seeds the state, and every later change keeps it current.
         // A separate getSession() call would race this one for no benefit.
-        const { data } = auth.onAuthStateChange((_event, next) => {
+        const { data } = auth.onAuthStateChange((event, next) => {
+            const user = next?.user ?? null;
+            identify(user);
+            if (event === 'SIGNED_IN' && user && prevUserId.current === null) {
+                // Also covers the return from Google's sign-in page and from an email
+                // confirmation link. A first sign-in within minutes of the account being
+                // made is the signup itself.
+                const method = user.app_metadata?.provider ?? 'email';
+                const fresh = Date.now() - new Date(user.created_at).getTime() < 15 * 60 * 1000;
+                track(fresh ? 'signed_up' : 'signed_in', { method });
+            }
+            prevUserId.current = user?.id ?? null;
             setSession(next);
             setLoading(false);
         });
@@ -41,7 +58,9 @@ export function AuthProvider({ children }) {
     // Called straight from onClick too, so anything that is not a string - a click
     // event - counts as no reason.
     const openAuth = useCallback((why) => {
-        setReason(typeof why === 'string' ? why : null);
+        const r = typeof why === 'string' ? why : null;
+        track('auth_modal_opened', { reason: r ?? 'account button' });
+        setReason(r);
         setOpen(true);
     }, []);
     const closeAuth = useCallback(() => setOpen(false), []);
@@ -49,12 +68,14 @@ export function AuthProvider({ children }) {
     const signIn = useCallback(async (email, password) => {
         if (!auth) return { error: new Error('Authentication is not configured.') };
         const { error } = await auth.signInWithPassword({ email, password });
+        if (error) track('sign_in_failed', { method: 'email' });
         return { error };
     }, []);
 
     const signUp = useCallback(async (email, password) => {
         if (!auth) return { error: new Error('Authentication is not configured.') };
         const { data, error } = await auth.signUp({ email, password });
+        track('signup_submitted', { method: 'email', ok: !error, needs_confirmation: !error && !data?.session });
         // With "Confirm email" off, signUp returns a session and you are in. With it on
         // it returns a user and no session, and nothing happens until a link is clicked.
         // Reporting which one happened is what lets the modal say so instead of looking
@@ -76,6 +97,7 @@ export function AuthProvider({ children }) {
 
     const signOut = useCallback(async () => {
         if (!auth) return { error: null };
+        track('signed_out');
         const { error } = await auth.signOut();
         return { error };
     }, []);

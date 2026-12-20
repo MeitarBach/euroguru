@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { COLUMNS, COLUMN_CATEGORIES, columnLabel } from '../columns';
 import AxisPicker from './AxisPicker';
+import { track } from '../lib/analytics';
 import ChartCanvas, { LayerBar } from './charts/ChartCanvas';
 
 const colById = (id) => COLUMNS.find(c => c.id === id);
@@ -38,6 +39,7 @@ export default function ChartBuilderModal({
 
     const save = () => {
         if (!ready) return;
+        track('chart_created', { x: x.id, y: y.id, layers: draft.layers?.length ?? 0 });
         onSave({
             title: draft.title.trim() || autoTitle,
             x: x.id,
