@@ -6,17 +6,17 @@ import posthog from 'posthog-js';
  * Every view calls `track()` and never imports posthog-js itself, so turning analytics
  * off - or swapping the vendor - is a change to this file only.
  *
- * Off unless the build has a project key, and off on any host but the production site:
- * localhost, `vite preview` and Vercel preview deployments send nothing, so the numbers
- * are real visitors only. Set VITE_POSTHOG_KEY only for the Production environment on
- * Vercel; the hostname check is the second lock.
+ * Off on any host but the production site: localhost, `vite preview` and Vercel preview
+ * deployments send nothing, so the numbers are real visitors only.
  *
  * Requests go to /ingest on our own domain (see vercel.json), which forwards them to
  * PostHog. Ad blockers drop requests to posthog.com, and EuroLeague fans run a lot of
  * ad blockers; first-party requests get through.
  */
 
-const KEY = import.meta.env.VITE_POSTHOG_KEY;
+// The EuroGuru project's token. Public by design: it can only send events, never read
+// them, and every PostHog snippet ships it in the page. VITE_POSTHOG_KEY overrides it.
+const KEY = import.meta.env.VITE_POSTHOG_KEY ?? 'phc_vYNCLNFecyF4eiviToEmWUtpfGPqAYKe7KQbmLBSgkJt';
 const HOST = import.meta.env.VITE_POSTHOG_HOST ?? '/ingest';
 const UI_HOST = import.meta.env.VITE_POSTHOG_UI_HOST ?? 'https://us.posthog.com';
 const PROD_HOSTS = ['eurogurufantasy.com', 'www.eurogurufantasy.com'];
@@ -42,6 +42,8 @@ if (analyticsOn) {
             maskAllInputs: true,
         },
         debug,
+        // Headless browsers used to test locally look like bots and would be dropped.
+        opt_out_useragent_filter: debug,
     });
 }
 

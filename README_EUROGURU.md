@@ -83,6 +83,7 @@ The site reports usage to PostHog, in the **EuroGuru** organization (US cloud), 
 apart from EvrTale's. All of it goes through `frontend/src/lib/analytics.js`; views call
 `track(event, props)` and never import posthog-js directly.
 
+- **Project:** EuroGuru org → project 831762 (token in `analytics.js`; it is public by design).
 - **Only production is tracked.** Nothing is sent from localhost, `vite preview` or
   Vercel preview deployments: `analytics.js` checks the hostname is eurogurufantasy.com.
   To test events from localhost, put `VITE_POSTHOG_DEBUG=1` in `frontend/.env.local`.
