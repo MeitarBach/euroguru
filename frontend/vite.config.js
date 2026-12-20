@@ -27,6 +27,9 @@ export default defineConfig({
     //
     // /ingest is PostHog, same-origin so ad blockers let it through; vercel.json has
     // the production rewrites. Only used with VITE_POSTHOG_DEBUG=1 (src/lib/analytics.js).
+    // Those rewrites capture with (.*), not :path*: posthog-js posts to /ingest/e/ and
+    // /ingest/flags/, and a :path* rule does not match a path ending in a slash, so
+    // Vercel answered every event with a 404.
     proxy: {
       '/ingest/static': {
         target: 'https://us-assets.i.posthog.com',
