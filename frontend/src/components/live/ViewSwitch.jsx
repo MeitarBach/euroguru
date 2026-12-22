@@ -12,7 +12,7 @@ export default function ViewSwitch({ view, onChange, options = DEFAULT_OPTIONS }
                     type="button"
                     aria-pressed={view === id}
                     onClick={() => onChange(id)}
-                    className={`px-2.5 py-1 rounded-md ${view === id ? 'bg-purple-500/20 text-white font-medium' : 'text-gray-400 hover:text-white'}`}
+                    className={`px-2.5 py-1 rounded-md whitespace-nowrap ${view === id ? 'bg-purple-500/20 text-white font-medium' : 'text-gray-400 hover:text-white'}`}
                 >
                     {label}
                 </button>

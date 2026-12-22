@@ -86,7 +86,7 @@ export default function useTeams({ lock, notify, inRound } = {}) {
         } catch { /* falls back to the first team next time */ }
     }, []);
 
-    const replace = useCallback((row) => apply(list => list.map(t => (t.id === row.id ? row : t))), [apply]);
+    const putRow = useCallback((row) => apply(list => list.map(t => (t.id === row.id ? row : t))), [apply]);
 
     const locked = Boolean(lock?.locked);
     const lockedRound = lock?.round ?? null;
@@ -108,17 +108,17 @@ export default function useTeams({ lock, notify, inRound } = {}) {
                 return false;
             }
         }
-        replace({ ...team, lineup });
+        putRow({ ...team, lineup });
         saveLineup(teamId, lineup)
-            .then(replace)
+            .then(putRow)
             .catch(e => {
-                replace(team);
+                putRow(team);
                 say(e.hint === 'played' ? "That player's game has started - he can only move down the lineup now"
                     : e.hint === 'locked' ? (locked ? `No transfers while Round ${lockedRound} is on` : 'Lineups just locked for this round')
                         : `Couldn't save: ${e.message}`);
             });
         return true;
-    }, [userId, locked, lockedRound, replace, say]);
+    }, [userId, locked, lockedRound, putRow, say]);
 
     // The rules are lib/teams.js's lineupOps; each refuses with a reason through `say`.
     const change = useCallback((op) => (teamId, key, arg) => edit(teamId, (l) => lineupOps(say)[op](l, key, arg)), [edit, say]);
@@ -131,6 +131,9 @@ export default function useTeams({ lock, notify, inRound } = {}) {
     const toggleCoach = useMemo(() => change('toggleCoach'), [change]);
     const swap = useMemo(() => change('swap'), [change]);
     const addAs = useMemo(() => change('addAs'), [change]);
+    // A whole new lineup at once - the team optimizer's. The same rules as any change:
+    // while a round is on, only subs and the armband.
+    const replace = useCallback((teamId, lineup) => edit(teamId, () => lineup), [edit]);
 
     // `keys` and `roles` seed the team, as with a watchlist; past the caps they are cut,
     // and while a round is locked the team starts empty (the database allows nothing else).
@@ -167,9 +170,9 @@ export default function useTeams({ lock, notify, inRound } = {}) {
         const team = latest.current.find(t => t.id === teamId);
         if (!team) return;
         const next = cleanName(name, team.name);
-        replace({ ...team, name: next });
-        renameTeam(teamId, next).then(replace).catch(e => { replace(team); say(`Couldn't rename: ${e.message}`); });
-    }, [replace, say]);
+        putRow({ ...team, name: next });
+        renameTeam(teamId, next).then(putRow).catch(e => { putRow(team); say(`Couldn't rename: ${e.message}`); });
+    }, [putRow, say]);
 
     const destroy = useCallback((teamId) => {
         const before = latest.current;
@@ -191,7 +194,7 @@ export default function useTeams({ lock, notify, inRound } = {}) {
         status,
         reload,
         groups, selected, select, allKeys,
-        add, addAs, remove, toggle, swap, toggleBench, toggleCaptain, toggleCoach, makeSixth, create, rename, destroy,
+        add, addAs, remove, toggle, swap, toggleBench, toggleCaptain, toggleCoach, makeSixth, replace, create, rename, destroy,
         atLimit: false,
         limit: null,
         full: teams.length >= TEAM_LIMIT,

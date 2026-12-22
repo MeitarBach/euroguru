@@ -6,6 +6,8 @@ import WatchCard from '../WatchCard';
 import CoachCard from '../CoachCard';
 import CoachPicker from '../CoachPicker';
 import ActivityFeed from '../ActivityFeed';
+import TeamCourt from '../TeamCourt';
+import ViewSwitch from '../ViewSwitch';
 import { GroupHeader } from '../GroupBoard';
 import { decimalsFor } from '../../../lib/live/format';
 import { primaryBtn } from './ui';
@@ -101,17 +103,57 @@ function CoachSlot({ group, coaches, games, history, lastEvent, now, onPick }) {
 }
 
 /**
+ * The watchlist on the half court: tap a crown for the armband, the x to drop a player,
+ * drag one onto another to swap them (or between the floor and the bench), and tap the
+ * coach's tile to pick or change the coach.
+ */
+function WatchCourt({ group, watch, coaches, games, photos, crests, lastEvent, now, onOpenPlayer }) {
+    const [picking, setPicking] = useState(false);
+    return (
+        <div className="relative">
+            <TeamCourt
+                group={group}
+                photos={photos}
+                crests={crests}
+                now={now}
+                lastEvent={lastEvent}
+                editable
+                removeTitle="Remove from the watchlist"
+                onToggleCaptain={(key) => watch.toggleCaptain(group.id, key)}
+                onToggleBench={(key) => watch.toggleBench(group.id, key)}
+                onRemove={(key) => watch.remove(group.id, key)}
+                onSwap={(a, b) => watch.swap(group.id, a, b)}
+                onPickCoach={coaches.length || group.coachRow ? () => setPicking(p => !p) : undefined}
+                onOpenPlayer={onOpenPlayer}
+            />
+            {picking && (
+                <CoachPicker
+                    coaches={coaches}
+                    games={games}
+                    selectedKey={group.coach ?? null}
+                    now={now}
+                    onPick={(key) => { watch.toggleCoach(group.id, key); setPicking(false); }}
+                    onClose={() => setPicking(false)}
+                />
+            )}
+        </div>
+    );
+}
+
+/**
  * One watchlist, live: any players you follow (no account needed), arranged like a team -
- * starters, a captain, the bench and a coach - with all your watchlists and its plays
+ * starters, a captain, the bench and a coach - on the court or as stat cards (`view`,
+ * the Live tab's one choice for every team), with all your watchlists and its plays
  * beside it. `board` is the watchlists' scoreboard (GroupBoard), this one selected: on a
  * phone it leads the page, on a wide screen it moves to the side.
  */
 export default function WatchlistPage({
     group, watch, canDelete, coaches, games, history, lastEvent, now, suggestions, feed, nameOf, groupsOf, board,
-    onAddPlayers, onShare, onDeleted, onOpenPlayer,
+    photos = {}, crests = {}, view = 'cards', onChangeView, onAddPlayers, onShare, onDeleted, onOpenPlayer,
 }) {
     const keys = new Set([...group.keys, group.coach].filter(Boolean));
     const events = feed.filter(e => keys.has(e.key));
+    const court = view === 'court' && group.rows.length > 0;
     return (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
             {board && <div className="xl:hidden">{board}</div>}
@@ -132,8 +174,23 @@ export default function WatchlistPage({
                         {watch.limit && <span className="text-[11px] text-purple-200/80">{watch.allKeys.length}/{watch.limit}</span>}
                     </button>
                 </div>
+                {group.rows.length > 0 && onChangeView && (
+                    <div className="flex justify-end"><ViewSwitch view={view} onChange={onChangeView} /></div>
+                )}
                 {group.rows.length === 0 ? (
                     <EmptyState group={group} suggestions={suggestions} onAdd={(key) => watch.add(group.id, key)} onPick={onAddPlayers} />
+                ) : court ? (
+                    <WatchCourt
+                        group={group}
+                        watch={watch}
+                        coaches={coaches}
+                        games={games}
+                        photos={photos}
+                        crests={crests}
+                        lastEvent={lastEvent}
+                        now={now}
+                        onOpenPlayer={onOpenPlayer}
+                    />
                 ) : (
                     <LayoutGroup id={group.id}>
                         {[
@@ -171,7 +228,7 @@ export default function WatchlistPage({
                         ))}
                     </LayoutGroup>
                 )}
-                <CoachSlot
+                {!court && <CoachSlot
                     group={group}
                     coaches={coaches}
                     games={games}
@@ -179,7 +236,7 @@ export default function WatchlistPage({
                     lastEvent={lastEvent}
                     now={now}
                     onPick={(key) => watch.toggleCoach(group.id, key)}
-                />
+                />}
             </section>
             <aside className="space-y-4">
                 {board && <div className="hidden xl:block">{board}</div>}

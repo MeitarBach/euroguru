@@ -2,14 +2,29 @@
 """
 What every player and coach is expected to score next round - My Teams' numbers.
 
-Players are valued one of three ways (the `method`), the model below being "model":
+Players are valued one of four ways (the `method`), the model below being "model":
 - "form": the Recommendations tab's Exp Weighted FPT - the exponentially weighted mean
   of his last games, with the viewer's alpha and games window - moved by his next
   opponent's defense at his position at the viewer's matchup weight
   (defense_vs_position.matchup_factors). The default in My Teams.
 - "average": his average FPT per game played this season.
 - "model": the backtested valuation below.
+- "research": the blend of 8 machine-learned models that predicted best in
+  research/expected_model (REPORT.md). It needs libraries the API does not carry, so
+  the data run trains it and scores every priced player's next fixtures
+  (research/expected_model/predict.py) into RESEARCH_KEY; this only reads that file.
 Coaches are valued the same way whichever method the players use.
+
+With a `horizon` the payload also looks past the round ahead, for the team optimizer:
+`rounds` lists up to HORIZON_MAX rounds from it, and each player and coach gets
+`by_round` ({round: value}, a round with no game left out):
+- players: "research" has its own number per fixture; "form" moves his form by each
+  round's opponent; "model" and "average" move his number by each game's chance of a
+  win - his average carries his club's usual share of the 10% winners' bonus, and a
+  game his club is likelier to win pays more of it (as the coach skill does).
+- coaches: the same outlook as the round ahead, for each round's fixture.
+An OUT player keeps his number in every method - the injury is a label; the optimizer
+decides what an absence costs.
 
 Ported from the social skill's team builds (.claude/skills/euroguru-social/generate.py,
 squad_pool("expected") and coach_pool), which chose this valuation by backtest: every
@@ -55,6 +70,12 @@ RATING_SHRINK = 7
 SHRINK_GAMES = 6
 AVAIL_GAMES = 5
 REGULAR_GAMES = 3  # games a player needs to count toward the price line
+WIN_BONUS = 0.1  # a winning club's players score 10% more (FPT = PIR + 10% of |PIR|)
+# How far `horizon` looks: the optimizer plans three rounds, from the one after a round
+# that is on now.
+HORIZON_MAX = 4
+# The research model's predictions, written by the data run.
+RESEARCH_KEY = "expected_research_{season}.csv"
 
 
 def coach_points(margin):
@@ -125,11 +146,17 @@ def next_round(df, schedule):
     return rnd, list(zip(games["HomeCode"], games["AwayCode"]))
 
 
-def player_values(df):
-    """PlayerKey -> {fpt, avail: [played, of], injury}, every priced player."""
+def player_pool(df):
+    """Every priced player's season row (calculate_player_averages), the pool each method
+    values: PlayerKey, TeamCode (his club now), position, CR, Average_Score, GamesPlayed."""
     from .data_processing import calculate_player_averages, filter_by_cr_and_position
 
-    pool = calculate_player_averages(filter_by_cr_and_position(df, 0, 100, "All"), 100)
+    return calculate_player_averages(filter_by_cr_and_position(df, 0, 100, "All"), 100)
+
+
+def player_values(df, pool=None):
+    """PlayerKey -> {fpt, avail: [played, of], injury}, every priced player."""
+    pool = player_pool(df) if pool is None else pool
     if pool.empty:
         return {}
     avg = pd.to_numeric(pool["Average_Score"], errors="coerce").fillna(0.0)
@@ -172,21 +199,28 @@ def player_values(df):
     return out
 
 
-def coach_values(coaches, played, fixtures):
+def club_games(fixtures, rating):
+    """{club: (opponent, at home, expected margin)} for a round's [(home, away)]."""
+    out = {}
+    for home, away in fixtures:
+        edge = rating.get(home, 0.0) - rating.get(away, 0.0) + HOME_EDGE
+        out[home], out[away] = (away, True, edge), (home, False, -edge)
+    return out
+
+
+def coach_values(coaches, played, fixtures, rating=None):
     """
     "coach:<id>" -> {likely, chance, dist, proj, win, opp, home, margin}.
 
     A coach can only score one of six numbers, so his outlook is the chance of each
     (`dist`, points as strings -> chance) and the one he most likely scores (`likely`,
     with its `chance`) - what My Teams counts, since a probability-weighted 6.3 is a
-    score no coach can make. `proj` is that weighted mean, kept for comparison. A club
-    with no game scores 0, for certain.
+    score no coach can make. `proj` is that weighted mean - what the optimizer counts,
+    since over many rounds the mean is what a coach adds. A club with no game scores 0,
+    for certain. `rating` (club_ratings(played)) can be passed in when already built.
     """
-    rating = club_ratings(played)
-    nxt = {}
-    for home, away in fixtures:
-        edge = rating.get(home, 0.0) - rating.get(away, 0.0) + HOME_EDGE
-        nxt[home], nxt[away] = (away, True, edge), (home, False, -edge)
+    rating = club_ratings(played) if rating is None else rating
+    nxt = club_games(fixtures, rating)
     out = {}
     for c in coaches:
         opp, home, margin = nxt.get(c.get("TeamCode"), (None, None, 0.0))
@@ -204,12 +238,10 @@ def coach_values(coaches, played, fixtures):
     return out
 
 
-def average_values(df, model):
+def average_values(df, model, pool=None):
     """PlayerKey -> {fpt, avail, injury}: his average per game played this season. The
     chance he plays and his injury come from `model` (player_values), for the badges."""
-    from .data_processing import calculate_player_averages, filter_by_cr_and_position
-
-    pool = calculate_player_averages(filter_by_cr_and_position(df, 0, 100, "All"), 100)
+    pool = player_pool(df) if pool is None else pool
     out = {}
     for p in pool.itertuples(index=False):
         key = getattr(p, "PlayerKey", None)
@@ -254,22 +286,206 @@ def form_values(df, model, matchups, alpha, last_x_games, weight_matchup):
     return out
 
 
-METHODS = ("form", "average", "model")
+METHODS = ("form", "average", "model", "research")
+
+
+# ------------------------------------------------------------------- further rounds
+
+def win_rates(played):
+    """{club: the share of its stored games it won} - how much of the winners' bonus its
+    players' averages already carry."""
+    wins, games = {}, {}
+    for _, home, away, margin in played:
+        for club, won in ((home, margin > 0), (away, margin < 0)):
+            games[club] = games.get(club, 0) + 1
+            wins[club] = wins.get(club, 0) + int(won)
+    return {club: wins[club] / games[club] for club in games}
+
+
+def round_fixtures(schedule, rnd):
+    """[(home, away)] for every game of round `rnd` in the stored schedule."""
+    games = schedule[pd.to_numeric(schedule["Round"], errors="coerce") == rnd]
+    return list(zip(games["HomeCode"], games["AwayCode"]))
+
+
+def horizon_rounds(base, horizon):
+    """Up to `horizon` of the schedule's rounds, from the round ahead on."""
+    if base["round"] is None:
+        return []
+    rounds = sorted({int(r) for r in pd.to_numeric(base["schedule"]["Round"], errors="coerce").dropna()})
+    return [r for r in rounds if r >= base["round"]][:horizon]
+
+
+def _horizon(base, horizon):
+    """{rounds, games: {round: club_games}, coaches: {round: coach_values}} - the rounds a
+    `horizon` covers, each club's game in each and each round's coach outlooks."""
+    def build():
+        rounds = horizon_rounds(base, horizon)
+        fixtures = {r: round_fixtures(base["schedule"], r) for r in rounds}
+        return {
+            "rounds": rounds,
+            "games": {r: club_games(fixtures[r], base["rating"]) for r in rounds},
+            "coaches": {r: coach_values(base["coach_list"], base["played"], fixtures[r], base["rating"])
+                        for r in rounds},
+        }
+    return _cached(base, ("horizon", horizon), build)
+
+
+def scaled_by_round(players, base, ctx):
+    """
+    "model" and "average" over the horizon: a player's number in each round his club
+    plays, moved by that game's chance of a win against his club's usual share of wins -
+    his average already carries that share of the 10% winners' bonus (World.exp in
+    .claude/skills/euroguru-coach/coach.py does the same).
+    """
+    chance = {r: {club: coach_outlook(margin)[1] for club, (_, _, margin) in games.items()}
+              for r, games in ctx["games"].items()}
+    usual = base["win_rate"]
+    out = {}
+    for key, entry in players.items():
+        fpt, club = entry.get("fpt"), base["club_of"].get(key)
+        rounds = {}
+        if fpt is not None:
+            for r, wins in chance.items():
+                if club in wins:
+                    move = (1 + WIN_BONUS * wins[club]) / (1 + WIN_BONUS * usual.get(club, 0.5))
+                    rounds[str(r)] = round(fpt * move, 2)
+        out[key] = {**entry, "by_round": rounds}
+    return out
+
+
+def form_by_round(players, base, ctx, defense, weight_matchup):
+    """
+    "form" over the horizon: the round ahead keeps the number it already has; a later
+    round moves his form (`base`) by that round's opponent at his position, with the
+    defense factors from the rounds before the round ahead (team_factors) - the latest
+    the data has.
+    """
+    from .defense_vs_position import matchup_multiplier
+
+    out = {}
+    for key, entry in players.items():
+        form, club, pos = entry.get("base"), base["club_of"].get(key), base["pos_of"].get(key)
+        rounds = {}
+        if form is not None:
+            for r, games in ctx["games"].items():
+                if club not in games:
+                    continue
+                if r == base["round"]:
+                    rounds[str(r)] = entry["fpt"]
+                else:
+                    factor = defense.get(games[club][0], {}).get(pos)
+                    rounds[str(r)] = round(form * matchup_multiplier(factor, weight_matchup), 2)
+        out[key] = {**entry, "by_round": rounds}
+    return out
+
+
+# ------------------------------------------------------------------ research model
+
+def _research_predictions(base):
+    """(meta, {PlayerKey: {round: (fpt, p_play)}}) from the data run's file (RESEARCH_KEY),
+    read once per bucket state. See research_values for meta."""
+    def build():
+        meta = {"available": False, "model": None, "made_for": None, "trained_through": None,
+                "made_at": None, "stale": True, "fallback": True}
+        key = RESEARCH_KEY.format(season=base["season"])
+        if key not in base["index"]:
+            return meta, {}
+        from .s3_utils import load_from_s3
+
+        frame = load_from_s3(key)
+        if frame is None or frame.empty:
+            return meta, {}
+        first = frame.iloc[0]
+
+        def text(column):
+            value = first.get(column)
+            return str(value) if value is not None and pd.notna(value) else None
+
+        made_for = pd.to_numeric(first.get("made_for"), errors="coerce")
+        meta.update(available=True, model=text("model"), trained_through=text("trained_through"),
+                    made_at=text("made_at"), made_for=int(made_for) if pd.notna(made_for) else None)
+        preds = {}
+        for row in frame.dropna(subset=["PlayerKey", "Round", "fpt"]).itertuples(index=False):
+            p_play = getattr(row, "p_play", None)
+            preds.setdefault(row.PlayerKey, {})[int(row.Round)] = (
+                round(float(row.fpt), 2),
+                round(float(p_play), 3) if p_play is not None and pd.notna(p_play) else None,
+            )
+        covered = {r for by in preds.values() for r in by}
+        meta["fallback"] = base["round"] not in covered
+        meta["stale"] = (meta["made_for"] != base["round"]
+                         or (meta["trained_through"] or "") < (base["latest_date"] or ""))
+        return meta, preds
+    return _cached(base, ("research-file",), build)
+
+
+def research_values(base, ctx=None):
+    """
+    (players, meta) for "research": each priced player's predicted FPT in the round ahead
+    (or in his club's first fixture after it, when it has none then), the chance he plays
+    (`p_play`) and, over a horizon (`ctx`), his prediction for each round (`by_round`).
+    His `avail` and `injury` are the model's, for the badges.
+
+    meta = {available, model, made_for, trained_through, made_at, stale, fallback}:
+    `stale` - made before the latest stored game, or for another round; `fallback` - the
+    file does not cover the round ahead, so everyone gets the EuroGuru model's number. A
+    player the file does not have (a debut since it was made) gets the model's number,
+    marked `fallback: true` - the model gives 0 to anyone yet to play, as would the
+    research model.
+    """
+    meta, preds = _research_predictions(base)
+    model = base["model"]
+    stand_in = model if ctx is None else scaled_by_round(model, base, ctx)
+    out = {}
+    for key, info in model.items():
+        by = None if meta["fallback"] else preds.get(key)
+        if not by:
+            out[key] = {**stand_in[key], "fallback": True}
+            continue
+        fpt, p_play = by.get(base["round"]) or by[min(by)]
+        entry = {"fpt": fpt, "p_play": p_play, "avail": info.get("avail"), "injury": info.get("injury")}
+        if ctx is not None:
+            entry["by_round"] = {str(r): by[r][0] for r in ctx["rounds"] if r in by}
+        out[key] = entry
+    return out, meta
+
+
+# -------------------------------------------------------------------------- caching
 
 # The bucket's state and everything built from it alone, one season at a time: the
 # merged frame, the round ahead, the coaches and the model's values. Each method's
-# values are cached beside it, per setting - "form" has one entry per slider position,
-# so only the last few are kept.
+# values are cached beside it, per setting and horizon - "form" has one entry per slider
+# position, so only the last few are kept.
 _base = {}
 _values = {}
-_VALUES_MAX = 32
+_VALUES_MAX = 48
 _cache_lock = threading.Lock()
+
+
+def _remember(key, value):
+    with _cache_lock:
+        if key not in _values and len(_values) >= _VALUES_MAX:
+            _values.pop(next(iter(_values)))
+        _values[key] = value
+
+
+def _cached(base, name, build):
+    """`build()`, kept per bucket state under `name`."""
+    key = (base["stamp"],) + tuple(name)
+    with _cache_lock:
+        value = _values.get(key)
+    if value is None:
+        value = build()
+        _remember(key, value)
+    return value
 
 
 def _base_for(season, get_df, index):
     """The shared part of every payload, rebuilt when anything in the bucket changes -
-    the stats, prices, injuries, schedule, coaches and matchup rollup it reads all live
-    there. `get_df` is only called on a miss (the merged frame is a fresh copy)."""
+    the stats, prices, injuries, schedule, coaches, matchup rollup and research file it
+    reads all live there. `get_df` is only called on a miss (the merged frame is a fresh
+    copy)."""
     from .coaches import coaches_payload
     from .s3_utils import load_from_s3
 
@@ -285,15 +501,30 @@ def _base_for(season, get_df, index):
         coaches = coaches_payload(season, index)
     except FileNotFoundError:
         coaches = []
-    rnd, fixtures = next_round(df, load_from_s3(sched_key))
+    schedule = load_from_s3(sched_key)
+    rnd, fixtures = next_round(df, schedule)
+    played = played_games(df)
+    rating = club_ratings(played)
+    pool = player_pool(df)
+    keyed = pool.dropna(subset=["PlayerKey"]) if not pool.empty else pool
+    dates = df["GameDate"].dropna().astype(str) if "GameDate" in df.columns else pd.Series(dtype=str)
     base = {
         "stamp": stamp,
         "season": season,
         "df": df,
         "index": index,
         "round": rnd,
-        "coaches": coach_values(coaches, played_games(df), fixtures),
-        "model": player_values(df),
+        "schedule": schedule,
+        "played": played,
+        "rating": rating,
+        "win_rate": win_rates(played),
+        "coach_list": coaches,
+        "pool": pool,
+        "club_of": dict(zip(keyed["PlayerKey"], keyed["TeamCode"])) if not keyed.empty else {},
+        "pos_of": dict(zip(keyed["PlayerKey"], keyed["position"])) if not keyed.empty else {},
+        "latest_date": dates.max() if len(dates) else None,
+        "coaches": coach_values(coaches, played, fixtures, rating),
+        "model": player_values(df, pool),
     }
     with _cache_lock:
         _base.clear()
@@ -303,40 +534,66 @@ def _base_for(season, get_df, index):
 
 
 def cached_expected_payload(season, get_df, index, method="model", alpha=0.85, last_x_games=5,
-                            weight_matchup=None):
-    """{season, round, method, players, coaches} for one method and its settings (alpha,
-    last_x_games and weight_matchup only matter to "form")."""
-    from .defense_vs_position import DEFAULT_MATCHUP_WEIGHT, matchup_factors
+                            weight_matchup=None, horizon=None):
+    """
+    {season, round, method, players, coaches} for one method and its settings (alpha,
+    last_x_games and weight_matchup only matter to "form").
+
+    With `horizon` (1..HORIZON_MAX) the payload also has `rounds` and every player's and
+    coach's `by_round`; "research" also gives `research` (research_values' meta). Without
+    one, every other method's payload is exactly what it was before horizons existed.
+    """
+    from .defense_vs_position import DEFAULT_MATCHUP_WEIGHT, matchup_factors, team_factors
 
     if method not in METHODS:
         raise ValueError(f"Unknown method {method!r}")
+    if horizon is not None:
+        horizon = int(horizon)
+        if not 1 <= horizon <= HORIZON_MAX:
+            raise ValueError(f"horizon must be 1-{HORIZON_MAX}")
     if weight_matchup is None:
         weight_matchup = DEFAULT_MATCHUP_WEIGHT
     base = _base_for(season, get_df, index)
-    key = (method,) if method != "form" else (method, round(alpha, 3), int(last_x_games), round(weight_matchup, 3))
-    with _cache_lock:
-        players = _values.get((base["stamp"], key))
-    if players is None:
+    settings = (method,) if method != "form" else (method, round(alpha, 3), int(last_x_games), round(weight_matchup, 3))
+
+    def build():
+        ctx = _horizon(base, horizon) if horizon else None
+        meta = None
         if method == "model":
             players = base["model"]
         elif method == "average":
-            players = average_values(base["df"], base["model"])
+            players = _cached(base, ("average",), lambda: average_values(base["df"], base["model"], base["pool"]))
+        elif method == "research":
+            players, meta = research_values(base, ctx)
         else:
-            with _cache_lock:
-                factors = _values.get((base["stamp"], "matchups"))
-            if factors is None:
-                _, factors = matchup_factors(season, base["df"], base["round"], base["index"])
-            players = form_values(base["df"], base["model"], factors, alpha, last_x_games, weight_matchup)
-            with _cache_lock:
-                _values[(base["stamp"], "matchups")] = factors
-        with _cache_lock:
-            if len(_values) >= _VALUES_MAX:
-                _values.pop(next(iter(_values)))
-            _values[(base["stamp"], key)] = players
-    return {
+            factors = _cached(base, ("matchups",),
+                              lambda: matchup_factors(season, base["df"], base["round"], base["index"])[1])
+            players = _cached(base, settings,
+                              lambda: form_values(base["df"], base["model"], factors, alpha, last_x_games,
+                                                  weight_matchup))
+        coaches = base["coaches"]
+        if ctx is not None:
+            if method in ("model", "average"):
+                players = scaled_by_round(players, base, ctx)
+            elif method == "form":
+                defense = _cached(base, ("defense",),
+                                  lambda: team_factors(season, base["df"], base["round"], base["index"])[1])
+                players = form_by_round(players, base, ctx, defense, weight_matchup)
+            coaches = {key: {**entry, "by_round": {str(r): ctx["coaches"][r][key]
+                                                   for r in ctx["rounds"] if key in ctx["coaches"][r]}}
+                       for key, entry in coaches.items()}
+        return {"players": players, "coaches": coaches, "meta": meta, "rounds": ctx["rounds"] if ctx else None}
+
+    hit = _cached(base, ("payload", settings, horizon), build)
+    payload = {
         "season": season,
         "round": base["round"],
         "method": method,
-        "players": players,
-        "coaches": base["coaches"],
+        "players": hit["players"],
+        "coaches": hit["coaches"],
     }
+    if horizon:
+        payload["rounds"] = hit["rounds"]
+    if method == "research":
+        payload["research"] = hit["meta"]
+    return payload

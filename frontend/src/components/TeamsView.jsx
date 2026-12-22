@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Shirt, Plus, Pencil, Trash2, Tv, Lock, LogIn, Save, X, Check, Info, ChevronDown } from 'lucide-react';
+import { Shirt, Plus, Pencil, Trash2, Tv, Lock, LogIn, Save, X, Check, Info, ChevronDown, Sparkles } from 'lucide-react';
 import { fetchStats, fetchCoaches, fetchExpected, fetchHeadshots, fetchRoundScores, fetchCrHistory } from '../services/api';
 import { CURRENT_SEASON } from '../seasons';
 import useTeams from '../hooks/useTeams';
@@ -13,21 +13,24 @@ import usePrefsSynced from '../hooks/usePrefsSynced';
 import { loadRecWeights, REC_DEFAULT_WEIGHTS } from '../recommendationColumns';
 import { loadStored, storeValue } from '../columns';
 import { lineupOps, cleanLineup, EMPTY_LINEUP, TEAM_LIMIT, STARTERS, BENCH } from '../lib/teams';
-import { teamOutlook, teamRound, pricesByRound, crChange, coachExpected, pct, COACH_OUTCOMES, coachScore } from '../lib/optimizer/score';
-import { countdown, marginText } from '../lib/live/format';
+import { teamOutlook, teamRound, pricesByRound, crChange, COACH_OUTCOMES, coachScore } from '../lib/optimizer/score';
+import { countdown } from '../lib/live/format';
 import { loadSchedule } from '../lib/live/schedule';
 import { euroleagueSource } from '../lib/live/source';
 import { watchRow, coachRow as liveCoachRow, inGroup, totals } from '../lib/live/rows';
 import { euroleagueCode } from '../lib/live/teams';
 import LineupEditor from './teams/LineupEditor';
 import TeamCourt from './live/TeamCourt';
+import { courtGroup } from '../lib/courtGroup';
 import ViewSwitch from './live/ViewSwitch';
 import PlayerPool from './teams/PlayerPool';
 import PickerModal from './teams/PickerModal';
+import OptimizerSheet from './teams/OptimizerSheet';
+import useOptimizerPrefs from '../hooks/useOptimizerPrefs';
+import { softBtn } from './live/hub/ui';
 
 // The same request the Live tab and the stats table make for every priced player.
 const ROSTER_QUERY = { season: CURRENT_SEASON, position: 'All', min_cr: 0, max_cr: 100, last_x_games: 100 };
-const BUDGET_KEY = 'euroguru.optimizerBudget';
 const SEASON_CODE = `E${CURRENT_SEASON}`;
 // Court (the half court with photos, as in the Live tab) or List, remembered per device.
 const VIEW_KEY = 'euroguru.teamsView';
@@ -40,40 +43,6 @@ const loadView = () => {
     }
 };
 
-/**
- * teamOutlook's rows in the shape TeamCourt draws (its `expected` mode): each player's
- * counted expected FPT where the Live tab has his live points. With `past`, the rows
- * are teamRound's replay of a played round: what each scored, and the coach's result.
- * `started` holds the players whose game this round has tipped off (while it's on).
- */
-function courtGroup(outlook, lineup, past = false, started = NO_KEYS) {
-    const rows = outlook.rows.filter(r => r.player).map(r => ({
-        ...r,
-        started: started.has(r.key),
-        captain: r.role === 'captain',
-        benched: r.role === 'bench' || r.role === 'sixth',
-        sixth: r.role === 'sixth',
-        score: r.fpt ?? 0,
-        countedAvg: r.counted,
-        state: past ? (r.fpt === null ? 'dnp' : 'final') : 'expected',
-    }));
-    const c = outlook.coach;
-    const o = c?.outlook;
-    const coachRow = c && c.coach ? {
-        key: c.key,
-        code: c.coach.TeamCode,
-        player: { PlayerName: c.coach.CoachName },
-        counted: past ? c.points : coachExpected(o),
-        cr: c.cr,
-        state: past ? 'final' : 'expected',
-        note: past
-            ? (c.game ? marginText(c.game.margin, true) : 'no game')
-            : o?.opp ? `${o.home ? 'vs' : '@'} ${o.opp} · ${pct(o.chance)}` : 'no game',
-    } : null;
-    // The bench in the lineup's own order: its first is the sixth man.
-    const shown = new Set(rows.map(r => r.key));
-    return { rows, bench: (lineup.bench ?? []).filter(k => shown.has(k)), coachRow };
-}
 const DRAFT = 'draft';
 const NO_KEYS = new Set();
 const NO_LIST = [];
@@ -95,6 +64,7 @@ const METHODS = [
     { id: 'form', label: 'Your formula', line: () => 'Same formula as your Recommendations page settings.' },
     { id: 'average', label: 'Season average', line: () => 'His average per game this season. Nothing else.' },
     { id: 'model', label: 'EuroGuru model', line: () => 'Average, adjusted for price and how often he plays. Best in backtests, but runs high.' },
+    { id: 'research', label: 'Research model', line: () => 'A blend of 8 machine-learned models, refitted every data run. The most accurate in our tests.' },
 ];
 const methodOf = (id) => METHODS.find(m => m.id === id) ?? METHODS[0];
 const loadMethod = () => methodOf(loadStored(METHOD_KEY, 'form')).id;
@@ -105,7 +75,7 @@ function methodNote(method, rec) {
     return `Expected by ${m.label}: ${m.line(rec)} ${COACH_NOTE}`;
 }
 
-/** Which way expected FPT is worked out: the chosen one, opening into all three. */
+/** Which way expected FPT is worked out: the chosen one, opening into all of them. */
 function MethodSwitch({ method, onChange, rec, onSettings }) {
     const [open, setOpen] = useState(false);
     return (
@@ -151,14 +121,21 @@ function MethodSwitch({ method, onChange, rec, onSettings }) {
     );
 }
 
-const loadBudget = () => {
-    try {
-        const v = window.localStorage.getItem(BUDGET_KEY);
-        return v === null ? '' : v;
-    } catch {
-        return '';
+/** When the research model's numbers are missing or older than the latest games, say so. */
+function ResearchNote({ research, round }) {
+    if (!research) return null;
+    if (!research.available || research.fallback) {
+        return <p className="text-xs text-amber-200">No research-model numbers{round ? ` for Round ${round}` : ''} yet - the EuroGuru model stands in.</p>;
     }
-};
+    if (research.stale) {
+        return (
+            <p className="text-xs text-amber-200">
+                Made before the latest games{research.trained_through ? ` (games through ${research.trained_through})` : ''} - the next data run refreshes it.
+            </p>
+        );
+    }
+    return null;
+}
 
 const clock = (ms) => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -313,8 +290,9 @@ export default function TeamsView({ onNavigate }) {
     const changeMethod = (next) => { setMethod(next); storeValue(METHOD_KEY, next); };
     useEffect(() => {
         let alive = true;
+        // Four rounds: the team optimizer plans three, from the one after a round that is on.
         fetchExpected(CURRENT_SEASON, {
-            method, alpha: rec.alpha, last_x_games: rec.last_x_games, weight_matchup: rec.weight_matchup,
+            method, alpha: rec.alpha, last_x_games: rec.last_x_games, weight_matchup: rec.weight_matchup, horizon: 4,
         }).then(e => { if (alive && e) setExpected(e); });
         return () => { alive = false; };
     }, [method, rec.alpha, rec.last_x_games, rec.weight_matchup]);
@@ -354,13 +332,8 @@ export default function TeamsView({ onNavigate }) {
     }, [lock.locked, lock.round, tipoffs, rosterByKey]);
     const teams = useTeams({ lock, notify: flash, inRound });
 
-    const [budget, setBudget] = useState(loadBudget);
-    const changeBudget = (v) => {
-        setBudget(v);
-        try {
-            window.localStorage.setItem(BUDGET_KEY, v);
-        } catch { /* lasts this visit */ }
-    };
+    const teamIds = useMemo(() => (teams.status === 'ready' ? teams.groups.map(g => g.id) : null), [teams.status, teams.groups]);
+    const prefs = useOptimizerPrefs(teamIds);
 
     // Which lineup is open: one of your teams by id, or the draft.
     const [openId, setOpenId] = useState(null);
@@ -370,6 +343,11 @@ export default function TeamsView({ onNavigate }) {
     const team = openId === DRAFT ? null : teams.groups.find(g => g.id === openId) ?? teams.selected;
     const isDraft = !team;
     const lineup = useMemo(() => (team ? cleanLineup(team) : draft), [team, draft]);
+    // Each team's budget is its own - its CREDITS total on the official site.
+    const budget = prefs.forTeam(team?.id ?? DRAFT).budget ?? '';
+    const changeBudget = (v) => prefs.setTeam(team?.id ?? DRAFT, { budget: v });
+    const [optimizing, setOptimizing] = useState(false);
+    const closeOptimizer = useCallback(() => setOptimizing(false), []);
     // Free to change, or - a saved team while a round is on - subs and the armband only.
     const editable = isDraft || !lock.locked;
     const subsOnly = !editable;
@@ -583,7 +561,13 @@ export default function TeamsView({ onNavigate }) {
                 <div className="grid grid-cols-1 xl:grid-cols-5 gap-5 items-start">
                     <section className="xl:col-span-3 space-y-4">
                         <Summary outlook={outlook} budget={budget} onBudget={changeBudget} round={expected.round} live={liveView ? { round: roundLock.round, sums: liveView.sums } : null}>
-                            <MethodSwitch method={method} onChange={changeMethod} rec={rec} onSettings={() => onNavigate?.('recs', { advanced: true })} />
+                            <div className="flex items-start justify-between gap-3">
+                                <MethodSwitch method={method} onChange={changeMethod} rec={rec} onSettings={() => onNavigate?.('recs', { advanced: true })} />
+                                <button type="button" onClick={() => setOptimizing(true)} className={`${softBtn} shrink-0`} title="Build the best squad for a budget, or the best trades for this one">
+                                    <Sparkles size={14} /> Optimize
+                                </button>
+                            </div>
+                            {method === 'research' && <ResearchNote research={expected.research} round={expected.round} />}
                         </Summary>
                         {/* The round shown: the one on now (live), next round's expected numbers,
                             or a played one replayed with this roster. On a phone the result drops below. */}
@@ -685,6 +669,44 @@ export default function TeamsView({ onNavigate }) {
                     onClose={closePicker}
                     onPickPlayer={(key) => apply(lineup.keys.includes(key) ? 'remove' : 'addAs', key, picker)}
                     onPickCoach={(key) => apply('toggleCoach', key)}
+                />
+            )}
+
+            {optimizing && roster && (
+                <OptimizerSheet
+                    onClose={closeOptimizer}
+                    seasonCode={SEASON_CODE}
+                    expected={expected}
+                    roster={roster}
+                    coaches={coaches}
+                    rosterByKey={rosterByKey}
+                    coachByKey={coachByKey}
+                    methods={METHODS}
+                    method={method}
+                    onMethod={changeMethod}
+                    lineup={lineup}
+                    team={team}
+                    lock={lock}
+                    roundLock={roundLock}
+                    prefs={prefs}
+                    signedIn={teams.signedIn}
+                    teamsFull={teams.full}
+                    clock={clock}
+                    photos={headshots.players}
+                    crests={headshots.crests}
+                    onOpenPlayer={(name) => openPlayer(name, CURRENT_SEASON)}
+                    onUseInDraft={(l) => { setDraft(cleanLineup(l)); setOpenId(DRAFT); setEditing(null); flash('In your Draft'); }}
+                    onSaveNew={async (name, l) => {
+                        const id = await teams.create(name, l.keys, { bench: l.bench, captain: l.captain, coach: l.coach });
+                        if (id) { setOpenId(id); setEditing(null); flash('Saved to your teams'); }
+                        return Boolean(id);
+                    }}
+                    onReplace={(l) => {
+                        if (!team) return false;
+                        const ok = teams.replace(team.id, l);
+                        if (ok) flash(`${team.name} updated`);
+                        return ok;
+                    }}
                 />
             )}
 

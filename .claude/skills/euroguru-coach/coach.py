@@ -18,7 +18,9 @@ The model is generate.py's expected FPT (squad_pool("expected"): availability x 
 average shrunk to price; it won the 2025-26 backtest at every budget), with this round's
 winner's bonus in place of the club's usual one (captain_scores' rule), plus the coach's
 judgement in state.json "overrides" ({name: {fpt, until, why}}) for what the model can't
-see (a new arrival, a player back from injury).
+see (a new arrival, a player back from injury). `{"out_until": R, "until": R, "why": ...}`
+rules a player out through round R (0 there, his model value after) - for the BasketNews
+injury report's OUTs that the official report doesn't carry yet.
 """
 import argparse
 import itertools
@@ -96,7 +98,11 @@ class World:
         for name, o in (state.get("overrides") or {}).items():
             p = self.by_name.get(name)
             if p and o.get("until", 0) >= self.next:
-                p["fpt"], p["avail"], p["override"] = o["fpt"], (5, 5), o.get("why", "")
+                if "fpt" in o:
+                    p["fpt"], p["avail"] = o["fpt"], (5, 5)
+                if "out_until" in o:
+                    p["out_until"] = o["out_until"]
+                p["override"] = o.get("why", "")
         for p in self.pool:
             a, b = p.get("avail", (0, 0))
             p["thin"] = (p["games"] < MIN_GAMES or not b or a / b < MIN_AVAIL) and "override" not in p
@@ -131,7 +137,7 @@ class World:
     def exp(self, p, rnd):
         """Expected FPT in a round: the model with that game's winner's bonus; 0 = no game or OUT."""
         o = self.outlook(rnd).get(p["team"])
-        if not o or p["out"]:
+        if not o or p["out"] or p.get("out_until", 0) >= rnd:
             return 0.0
         return p["fpt"] * (1 + 0.1 * o["win"]) / (1 + 0.1 * self.base_win.get(p["team"], 0.5))
 

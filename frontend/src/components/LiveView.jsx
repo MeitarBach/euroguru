@@ -39,7 +39,7 @@ const SEASON_CODE = `E${CURRENT_SEASON}`;
 // for its widest view, so it is usually already cached.
 const ROSTER_QUERY = { season: CURRENT_SEASON, position: 'All', min_cr: 0, max_cr: 100, last_x_games: 100 };
 const SOUND_KEY = 'euroguru.liveSound';
-// How a team is drawn: on a half court with photos, or as the detailed stat cards.
+// How a team or watchlist is drawn: on a half court with photos, or as the detailed stat cards.
 const VIEW_KEY = 'euroguru.liveTeamView';
 const loadView = () => {
     try {
@@ -612,6 +612,10 @@ export default function LiveView({ active = true, intent = null, onNavigate }) {
                             onDeleted={goHome}
                             onOpenPlayer={openPlayerNow}
                             board={listBoard(list.id)}
+                            photos={headshots.players}
+                            crests={headshots.crests}
+                            view={teamView}
+                            onChangeView={changeTeamView}
                         />
                     ) : (
                         // The home leads with the live scores: the Watch Rooms, then the

@@ -1,13 +1,13 @@
 ---
 name: euroguru-data
-description: EuroGuru's after-game-day data run, on demand. Fetches the latest EuroLeague games into the dev bucket, verifies them (against the official boxscores, the schedule and the FPT rule), checks the local app shows them, then promotes dev to prod once the user says yes. Use when the user runs /euroguru-data, or asks to fetch / update / refresh the data, check the new games landed, or promote to prod.
+description: EuroGuru's after-game-day data run, on demand. Fetches the latest EuroLeague games into the dev bucket, verifies them (against the official boxscores, the schedule and the FPT rule), refreshes the research model's predictions (My Teams' "Research model"), checks the local app shows them, then promotes dev to prod once the user says yes. Use when the user runs /euroguru-data, or asks to fetch / update / refresh the data, check the new games landed, or promote to prod.
 ---
 
 # EuroGuru data run
 
-Run the morning after a game night. Four stages: **fetch → check the data → check the
-app → promote (after a yes)**. Stop at the first failure and report it - never promote
-data that did not pass.
+Run the morning after a game night. Five stages: **fetch → check the data → the research
+model's predictions → check the app → promote (after a yes)**. Stop at the first failure
+and report it - never promote data that did not pass.
 
 ## Environment (every command)
 From `backend/`:
@@ -49,6 +49,30 @@ A PASS/WARN/FAIL table:
 
 Any FAIL → stop, explain, do not promote. Note `TOP_SCORER` / `TOP_ROUND` and the top 5.
 
+## 2b. Research model predictions
+My Teams' "Research model" (Expected by, and the team optimizer) is the blend of 8
+machine-learned models that predicted best in `research/expected_model/REPORT.md`. It
+needs libraries the API does not carry, so it is trained here, on the fresh data, and
+its predictions for every priced player's next 4 rounds of fixtures go to the bucket as
+`expected_research_<season>.csv` (`backend/utils/expected.py` serves them). From
+`backend/`, with the environment, after stage 2 passes:
+```bash
+R=../research/expected_model
+python $R/dump_data.py $R/data --current      # this season's games, prices, schedule, priced pool (~5 s)
+$R/run.sh build_dataset.py                     # features, and the upcoming fixtures' rows (~5 s)
+$R/run.sh predict.py                           # fits the 8 models, scores the fixtures (~30 s)
+python run_dev_fetch.py --research $R/data/expected_research_2026.csv   # to dev, after its own checks
+python $V research                             # must PASS
+```
+- `predict.py` refuses to write a file that is not for the round ahead, from every stored
+  game, covering at least 95% of the priced players who have played; `--research`
+  refuses one that doesn't match what dev holds now.
+- Any FAIL → stop and report. Promote without the new file only on an explicit yes: the
+  app then shows the research numbers as made before the latest games.
+- `$R/run.sh build_dataset.py --as-of N` then `$R/run.sh predict.py --as-of N` is the
+  backtest (nothing written): the predictions from before round N against what happened,
+  beside the EuroGuru model, Your formula and the season average.
+
 ## 3. Check the app
 1. Start the servers as background tasks unless ports 8000/5173 already listen
    (`lsof -iTCP:8000 -iTCP:5173 -sTCP:LISTEN`):
@@ -58,8 +82,9 @@ Any FAIL → stop, explain, do not promote. Note `TOP_SCORER` / `TOP_ROUND` and 
 3. In Claude in Chrome (new tab): open http://localhost:5173, find `TOP_SCORER` (Players
    search) and open their page. Confirm the game log shows round `TOP_ROUND` with the same
    FPT as the check printed. Then open the **Matchups** tab: it should show the current
-   round, and the round's played games as Final with actual numbers. Take a screenshot;
-   give the user the URL to look themselves.
+   round, and the round's played games as Final with actual numbers. Then **My Teams** →
+   Expected by → Research model: no "out of date" note under it, and **Optimize** → Build at
+   105 CR returns a full squad. Take a screenshot; give the user the URL to look themselves.
 4. Stop the servers after promoting unless the user wants to keep browsing (background
    tasks die after 2 hours anyway).
 
@@ -67,7 +92,8 @@ Any FAIL → stop, explain, do not promote. Note `TOP_SCORER` / `TOP_ROUND` and 
 ```bash
 python promote.py --plan    # its checks + the files it would copy
 ```
-Show the file list and ask: **"Promote these N files to prod?"** Wait for an explicit yes
+Show the file list - it should include `expected_research_<season>.csv` - and ask:
+**"Promote these N files to prod?"** Wait for an explicit yes
 in chat (a yes from an earlier run does not count). Then:
 ```bash
 python promote.py --yes
@@ -92,6 +118,8 @@ nothing else.
 
 ## 5. Confirm prod and wrap up
 `GET https://euroguru-api.vercel.app/api/player?name=<TOP_SCORER>&season=2026` must list
-`TOP_ROUND` (retry once after a minute if not). Then a short summary: games added, rounds,
+`TOP_ROUND` (retry once after a minute if not), and
+`GET https://euroguru-api.vercel.app/api/expected?season=2026&method=research&horizon=4` must
+show `research.stale == false` for the new round. Then a short summary: games added, rounds,
 anything WARN, prod updated yes/no - and suggest `/euroguru-social` for the night's posts
 (the first 3 of the top 5 above are what its game-night card shows).

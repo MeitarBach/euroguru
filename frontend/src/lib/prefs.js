@@ -21,6 +21,7 @@ const SETTINGS_FIELDS = {
     'euroguru.recommendationWeights': 'recWeights',
     'euroguru.teamsExpectedMethod': 'teamsExpected',
     'euroguru.liveGroups': 'liveGroups',
+    'euroguru.teamsOptimizer': 'teamsOptimizer',
 };
 const CHARTS_KEY = 'euroguru.courtVision.charts';
 
