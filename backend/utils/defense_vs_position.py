@@ -396,6 +396,39 @@ def matchup_multiplier(factor, weight):
     return 1.0 + float(weight) * (float(factor) - 1.0) if factor is not None else 1.0
 
 
+def _round_payload(season, merged_df, round_number, index):
+    """The Matchups tab's payload for a round, or None when there is nothing to build from."""
+    try:
+        return defense_vs_position_payload(season, round_number, merged_df, index)
+    except FileNotFoundError:
+        return None
+
+
+def _defense_factors(payload):
+    """{TeamCode: {G, F, C: factor}} - what each club gives up per 36 minutes to each
+    position against an average defense, from the payload's base rounds."""
+    league = payload["league"]
+    return {t["code"]: {p: (t["pos"][p]["p36"] / league[p]["p36"] if league[p]["p36"] else 1.0)
+                        for p in POSITIONS}
+            for t in payload["teams"]}
+
+
+def team_factors(season, merged_df, round_number=None, index=None):
+    """
+    (round, {TeamCode: {G, F, C: factor}}): every club's defense factor at each position,
+    from the rounds before `round_number` (default: the Matchups tab's current round) -
+    the factor matchup_factors gives an opponent, for any fixture. Later rounds have no
+    data of their own yet, so their fixtures are read with these factors too: the best
+    the data can say before they are played.
+
+    (round_number, {}) when there is nothing to build from.
+    """
+    payload = _round_payload(season, merged_df, round_number, index)
+    if payload is None:
+        return round_number, {}
+    return payload["round"], _defense_factors(payload)
+
+
 def matchup_factors(season, merged_df, round_number=None, index=None):
     """
     (round, {TeamCode: (opponent, {G, F, C: factor})}) for a round's fixtures: how much
@@ -406,22 +439,14 @@ def matchup_factors(season, merged_df, round_number=None, index=None):
     (round_number, {}) when there is nothing to build from: no rollup yet, or a round
     the tab cannot show. A club without a game that round is simply not in the map.
     """
-    try:
-        payload = defense_vs_position_payload(season, round_number, merged_df, index)
-    except FileNotFoundError:
-        return round_number, {}
+    payload = _round_payload(season, merged_df, round_number, index)
     if payload is None:
         return round_number, {}
-    teams = {t["code"]: t for t in payload["teams"]}
-    league = payload["league"]
-
-    def factors_against(opp):
-        team = teams.get(opp)
-        return {p: (team["pos"][p]["p36"] / league[p]["p36"] if team and league[p]["p36"] else 1.0)
-                for p in POSITIONS}
+    factors = _defense_factors(payload)
+    neutral = dict.fromkeys(POSITIONS, 1.0)
 
     out = {}
     for fx in payload["fixtures"]:
-        out[fx["home"]] = (fx["away"], factors_against(fx["away"]))
-        out[fx["away"]] = (fx["home"], factors_against(fx["home"]))
+        out[fx["home"]] = (fx["away"], factors.get(fx["away"], neutral))
+        out[fx["away"]] = (fx["home"], factors.get(fx["home"], neutral))
     return payload["round"], out

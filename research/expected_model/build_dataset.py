@@ -4,6 +4,15 @@ One row per (player, club game): what was known before tip-off, and what he then
 Reads data/games_<season>.csv and data/cr_<season>.json (dump_data.py), writes
 data/dataset.csv. Every feature for a game uses only games dated before it.
 
+It also writes data/upcoming.csv: the same features for every priced player's fixtures
+still to come in the next UPCOMING_ROUNDS rounds (data/schedule_2026.csv,
+data/players_2026.csv), labels empty - what predict.py scores for the app.
+
+    --as-of R   the state before round R instead (2026 games from round R on dropped,
+                prices from before it), every fixture of rounds R..R+3 upcoming:
+                data/dataset_asof_R.csv + data/upcoming_asof_R.csv, for predict.py's
+                backtest.
+
 Target `y` is his FPT that game, 0 when he did not play. FPT is official in 2026-27 and
 rebuilt for the archive seasons as PIR + 10% of |PIR| for the winners (the rule
 .claude/skills/euroguru-data/verify.py checks). Regular season only.
@@ -22,6 +31,9 @@ import pandas as pd
 DATA = Path(__file__).parent / "data"
 REGULAR = {"2024": 34, "2025": 38, "2026": 38}
 HOME_EDGE, RATING_SHRINK, MARGIN_SD = 3.3, 7, 12.0
+CURRENT = "2026"
+# The app plans three rounds, from the one after a round that is on: four rounds ahead.
+UPCOMING_ROUNDS = 4
 
 
 def load_games(season):
@@ -90,12 +102,41 @@ def ratings(games):
     return r
 
 
-def build_season(season, prev):
-    """rows for one season; `prev` = stable key -> last season's (avg, games, minutes)."""
+def fixtures_ahead(schedule, games, start=None, n=UPCOMING_ROUNDS):
+    """The fixtures to predict: every game of `n` rounds from `start` (the backtest), or -
+    with no `start` - every one not stored yet, from the first round that has one (the
+    app's round ahead, backend/utils/expected.next_round). [{rnd, date, home, away}]."""
+    sched = schedule.assign(Round=pd.to_numeric(schedule["Round"], errors="coerce")).dropna(subset=["Round"])
+    sched = sched[sched["Round"] <= REGULAR[CURRENT]]
+    if start is None:
+        stored = set(zip(games["Round"], games["TeamCode"]))
+        sched = sched[[(int(r), h) not in stored for r, h in zip(sched["Round"], sched["HomeCode"])]]
+        if sched.empty:
+            return []
+        start = int(sched["Round"].min())
+    sched = sched[(sched["Round"] >= start) & (sched["Round"] < start + n)]
+    return [{"rnd": int(g.Round), "date": pd.Timestamp(g.Date), "home": g.HomeCode, "away": g.AwayCode}
+            for g in sched.itertuples(index=False)]
+
+
+def build_season(season, prev, as_of=None, future=None):
+    """
+    rows for one season; `prev` = stable key -> last season's (avg, games, minutes).
+
+    `as_of` (a round): only what was known before it - games and prices. `future` =
+    {fixtures, clubs, players}: also return the upcoming rows - for each priced player in
+    `players` with a game this season, every fixture of his club (`clubs`: his club now,
+    else his last one) - labels NaN, `upcoming` = 1.
+    """
     d = load_games(season)
     cr = json.loads((DATA / f"cr_{season}.json").read_text())
     stable = name_key(season, cr)
     prices = price_series(season, cr)
+    if as_of is not None:
+        cutoff = min(f["date"] for f in future["fixtures"]) if future and future["fixtures"] else None
+        d = d[d["Round"] < as_of].copy()
+        if cutoff is not None:
+            prices = {k: [(dt, c) for dt, c in v if dt < cutoff] for k, v in prices.items()}
     pos_of = d.dropna(subset=["position"]).groupby("PlayerKey")["position"].first().to_dict()
 
     # Club games in date order, and each game's context from the games before its date.
@@ -117,8 +158,20 @@ def build_season(season, prev):
         club = al.groupby(["Opponent", "pos"])["fpt"].agg(["mean", "count"])
         ctx[date] = (r, league, club)
 
+    # Upcoming fixtures: each club's, and every date's context from all games played so far.
+    ahead = defaultdict(list)
+    if future is not None:
+        now = (ratings([(h, a, m) for _, h, a, m in results]), allowed.groupby("pos")["fpt"].mean().to_dict(),
+               allowed.groupby(["Opponent", "pos"])["fpt"].agg(["mean", "count"]))
+        for fx in sorted(future["fixtures"], key=lambda f: f["date"]):
+            ctx.setdefault(fx["date"], now)
+            gid = f"{fx['rnd']}|{' '.join(sorted((fx['home'], fx['away'])))}|{fx['date'].strftime('%Y-%m-%d')}"
+            ahead[fx["home"]].append({"date": fx["date"], "rnd": fx["rnd"], "opp": fx["away"], "home": True, "gid": gid})
+            ahead[fx["away"]].append({"date": fx["date"], "rnd": fx["rnd"], "opp": fx["home"], "home": False, "gid": gid})
+
     club_games = {t: g.to_dict("records") for t, g in cg.groupby("TeamCode")}
     rows = []
+    upcoming = []
     for key, g in d.sort_values("GameDate").groupby("PlayerKey"):
         played = {(r.TeamCode, r.gid): r for r in g.itertuples(index=False)}
         skey = stable.get(key, key)
@@ -138,11 +191,43 @@ def build_season(season, prev):
                 hist.append({"played": me is not None, "fpt": me.fpt if me else 0.0, "min": me.min if me else 0.0,
                              "start": me.IsStarter if me else np.nan, "usage": getattr(me, "_asdict")().get("Usage%") if me else np.nan,
                              "date": game["date"]})
+        if future is not None and key in future["players"]:
+            upcoming += future_rows(season, key, skey, pos_of.get(key, "U"), future["clubs"].get(key, stints[-1][0]),
+                                    stints[-1][0], hist, pv, series, ctx, ahead)
     out = pd.DataFrame(rows)
     # What this season leaves for the next: per stable key.
     agg = d.assign(skey=d["PlayerKey"].map(lambda k: stable.get(k, k))).groupby("skey").agg(
         avg=("fpt", "mean"), games=("fpt", "size"), mins=("min", "mean"))
-    return out, {k: (v.avg, v.games, v.mins) for k, v in agg.iterrows()}
+    prev_next = {k: (v.avg, v.games, v.mins) for k, v in agg.iterrows()}
+    if future is not None:
+        return out, prev_next, pd.DataFrame(upcoming)
+    return out, prev_next
+
+
+def future_rows(season, key, skey, pos, club, last_club, hist, pv, series, ctx, ahead):
+    """
+    A player's rows for his club's upcoming fixtures, from his whole history.
+
+    A move since his last game: the old club's games he has missed since are not his to
+    miss, so they leave his record. Each later fixture copies the first one's rest-day and
+    price-age features - read as his next game, which it will be by then; no training row
+    ever had a gap of weeks.
+    """
+    hist = list(hist)
+    if club != last_club:
+        while hist and not hist[-1]["played"]:
+            hist.pop()
+    if not any(h["played"] for h in hist):
+        return []
+    out = []
+    for game in ahead.get(club, []):
+        row = features(season, key, skey, pos, club, game, hist, pv, series, ctx, None)
+        row.update(y=np.nan, played=np.nan, y_min=np.nan, upcoming=1)
+        if out:
+            for c in ("days_rest", "days_since_played", "cr_age"):
+                row[c] = out[0][c]
+        out.append(row)
+    return out
 
 
 def ewm(x, alpha):
@@ -206,18 +291,35 @@ def features(season, key, skey, pos, team, game, hist, pv, series, ctx, me):
     return row
 
 
-def main():
+def main(as_of=None):
+    schedule = pd.read_csv(DATA / f"schedule_{CURRENT}.csv")
+    players = pd.read_csv(DATA / f"players_{CURRENT}.csv")
+    stored = load_games(CURRENT)
+    fixtures = fixtures_ahead(schedule, stored, start=as_of)
+    # His club now, from the price list - a move shows there before he plays for the new
+    # club. In a backtest only his last club is known.
+    future = {"fixtures": fixtures, "players": set(players["PlayerKey"]),
+              "clubs": {} if as_of else dict(zip(players["PlayerKey"], players["TeamCode"]))}
     prev, frames = {}, []
-    for season in ["2024", "2025", "2026"]:
-        rows, prev_next = build_season(season, prev)
+    upcoming = None
+    for season in ["2024", "2025", CURRENT]:
+        if season == CURRENT:
+            rows, prev_next, upcoming = build_season(season, prev, as_of=as_of, future=future)
+        else:
+            rows, prev_next = build_season(season, prev)
         print(f"  {season}: {len(rows)} rows, {rows['played'].mean():.2f} played, {rows['player'].nunique()} players, "
               f"prev-season known {rows['prev_avg'].notna().mean():.2f}, priced {rows['cr'].notna().mean():.2f}")
         frames.append(rows)
         prev = prev_next
     data = pd.concat(frames, ignore_index=True)
-    data.to_csv(DATA / "dataset.csv", index=False)
-    print("dataset", data.shape)
+    tag = f"_asof_{as_of}" if as_of else ""
+    data.to_csv(DATA / f"dataset{tag}.csv", index=False)
+    upcoming.to_csv(DATA / f"upcoming{tag}.csv", index=False)
+    rounds = sorted({f["rnd"] for f in fixtures})
+    print(f"dataset{tag}", data.shape, f"| upcoming{tag}", upcoming.shape, f"rounds {rounds},",
+          f"{upcoming['player'].nunique() if len(upcoming) else 0} players")
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(int(sys.argv[sys.argv.index("--as-of") + 1]) if "--as-of" in sys.argv else None)

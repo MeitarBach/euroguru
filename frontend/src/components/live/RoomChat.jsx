@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MessageCircle, Send, Trash2 } from 'lucide-react';
 import useRoomChat from '../../hooks/useRoomChat';
 import { MESSAGE_MAX } from '../../lib/rooms';
@@ -18,10 +18,21 @@ export default function RoomChat({ board, userId, notify, onJoin }) {
     const listRef = useRef(null);
     const stuck = useRef(true); // following the newest message, unless scrolled up
 
-    useEffect(() => {
+    const toBottom = useCallback(() => {
         const el = listRef.current;
         if (el && stuck.current) el.scrollTop = el.scrollHeight;
-    }, [chat.messages]);
+    }, []);
+    // New messages: follow them, before the screen paints.
+    useLayoutEffect(toBottom, [chat.messages, chat.status, toBottom]);
+    // A chat that loads while hidden (the Chat tab on a phone) has no height to scroll
+    // yet: it opens at the newest message once it shows.
+    useEffect(() => {
+        const el = listRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(toBottom);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [toBottom]);
 
     const submit = async (e) => {
         e.preventDefault();

@@ -15,6 +15,10 @@ ping next.
 **Hard rules**
 - Never field a player who is OUT. A GTD (game-time decision) player goes to the bench
   only if a later-turn sub can still replace him.
+- **Check the BasketNews injury report before building the team, every time** (the
+  user's rule): https://basketnews.com/news-212393-euroleague-injury-report-updated.html.
+  The official feed `status` and `plan` read lags it both ways (R15: Maledon OUT on
+  BasketNews, missing from the feed; Campazzo Ready on BasketNews, still OUT in the feed).
 - Every move goes in `social/coach/LOG.md` with its reason. The site is the source of
   truth: after saving, reload and check before writing the log.
 - Times are Israel time (IL). Turns are game days, and EuroLeague tip-offs are Paris time
@@ -69,7 +73,11 @@ ping next.
    a low price, and sell injured stars before their price drops.
 6. **Judgement the model can't see goes into `state.json` "overrides"**
    (`{fpt, until, why}`): a transfer, a return from injury, a teammate out. Write the
-   reason, and let it expire.
+   reason, and let it expire. A player ruled out that the feed misses:
+   `{"out_until": R, "until": R, "why": "BasketNews <date>: OUT ..."}` (0 through round R,
+   his model value after).
+7. **Use the trades.** The 4 a round don't carry over: plan with all of them
+   (`--max-trades` only to test a variant), and don't keep one back without a reason.
 
 ## Setup (every command)
 From the repo root, with system `python3` and no venv. It reads the prod API and the
@@ -89,27 +97,32 @@ trade allowance and any injury report hits in our squad. Always start with it.
 2. **Review the round that ended:** `python3 $C review`. It appends the score by role,
    price changes and new team value to `LOG.md`, and moves `state.json` on.
    - Read the official total and overall rank on the site and add them to the log entry.
-3. **Plan:** `python3 $C plan`. It writes `round-NN/plan.md` and `plan.json`: the trades
+3. **Injuries first.** Read the BasketNews injury report (WebFetch the URL in the hard
+   rules; note its "updated" time). For every OUT player in our squad, or one the plan
+   might buy, add an `out_until` override before planning. "Ready"/"Expected" players the
+   feed still marks OUT are fair to consider by hand.
+4. **Plan:** `python3 $C plan`. It writes `round-NN/plan.md` and `plan.json`: the trades
    (≤ 4, or all in a window), the lineup, the captain plan, the between-turn rules and
    the coach outlook.
-4. **Judge it.**
-   - Read the plan, then check the official site's player list for injury or news icons,
-     and the injury report via `status`.
+5. **Judge it.**
+   - Read the plan; check every buy against the BasketNews report and his last 5 games'
+     minutes (`/api/player`) - the model can't see a role that just shrank (R15: Frisch
+     2:40 in R14).
    - If something the model can't see matters, add or update an override and re-run
      `plan`.
    - Before an unlimited window, look at the next 3-5 rounds, not just one.
-5. **Enter it in Chrome** (steps below), save, reload, check. Save the screenshot to
+6. **Enter it in Chrome** (steps below), save, reload, check. Save the screenshot to
    `social/coach/round-NN/saved-team.jpg`.
-6. **Commit:** `python3 $C commit plan` writes the new squad and lineup into `state.json`.
-7. **Mirror into EuroGuru** with tag `plan` (section below).
-8. **Log** a round section in `LOG.md`, in the R14 format:
+7. **Commit:** `python3 $C commit plan` writes the new squad and lineup into `state.json`.
+8. **Mirror into EuroGuru** with tag `plan` (section below).
+9. **Log** a round section in `LOG.md`, in the R14 format:
    - the squad table: role, player, position, club, CR, turn, expected
    - the trades with reasons
    - the captain plan and the between-turn rules
    - the projection
    - the EuroGuru mirror: which teams changed, any skipped
    - the next ping time
-9. **Tell the user** in 3-5 lines: the moves, the captain plan, the projection, the
+10. **Tell the user** in 3-5 lines: the moves, the captain plan, the projection, the
    EuroGuru mirror, and when to ping next (after the last T1 game, before T2's first
    tip-off).
 
@@ -117,8 +130,8 @@ trade allowance and any injury report hits in our squad. Always start with it.
 1. `python3 $C turn` reads the real FPT of the finished turn (boxscores) and the expected
    FPT of the rest, and gives the lineup that maximises the round under the
    moves-down-only rule. It writes `round-NN/turn-K.md` and `.json`.
-2. Check news for the players still to play. If one is ruled out, he goes down for a
-   bench player who hasn't played.
+2. Check the BasketNews injury report (and news) for the players still to play. If one
+   is ruled out, he goes down for a bench player who hasn't played.
 3. Enter the moves in Chrome before the next turn's first tip-off. Save, reload, check.
 4. `python3 $C commit turn`.
 5. **Mirror into EuroGuru** with tag `tK`, where K is the turn just finished (section

@@ -22,7 +22,6 @@ const S = W / 15; // px per metre
 // measured (as a share of the floor's height); and the spread of a row of 1-5 players,
 // as a share of its width.
 const ROW_TOP = { C: 96 / H, F: 312 / H, G: 534 / H };
-const ROW_INDEX = { C: 0, F: 1, G: 2 };
 // A figure's width, in % of the floor's: a row of 4-5 is narrower.
 const FIGURE_CQW = 21.7;
 const FIGURE_CQW_CROWDED = 18.5;
@@ -47,9 +46,13 @@ const SPREAD = {
 };
 const SPREAD_NARROW = { ...SPREAD, 2: [-0.21, 0.21], 3: [-0.32, 0, 0.32] };
 
-/** A row of `n` starters: each figure's width (% of the floor) and where each stands. */
+// The most figures a line on the floor holds. A watchlist can start more than five at a
+// position: they stand in several lines, and the floor grows deeper to hold them.
+const LINE_MAX = 5;
+
+/** A row of `n` starters (1-5): each figure's width (% of the floor) and where each stands. */
 function rowShape(n, narrow) {
-    const spread = (narrow ? SPREAD_NARROW : SPREAD)[n] ?? SPREAD[5];
+    const spread = (narrow ? SPREAD_NARROW : SPREAD)[n] ?? SPREAD[LINE_MAX];
     if (narrow) return { width: n >= 4 ? FIGURE_CQW_NARROW_CROWDED : FIGURE_CQW_NARROW[n], spread };
     return { width: n >= 4 ? FIGURE_CQW_CROWDED : FIGURE_CQW, spread };
 }
@@ -69,17 +72,23 @@ const initials = (name) => String(name ?? '?').replace(/\s*\([^)]*\)$/, '').spli
  * it; the floor keeps the card's proportions when that fits and grows deeper when it
  * does not (a phone, where the plates keep a readable size).
  */
-function courtLayout(width, figure, figurePct = FIGURE_CQW) {
+function courtLayout(width, figure, figurePct = FIGURE_CQW, lines = 3) {
     const flat = width * H / W;
-    if (!width || !figure) return { height: flat, top: (pos) => `${ROW_TOP[pos] * 100}%` };
+    if (!width || !figure) {
+        // Before the first measure: the card's three rows, or as many spread down the floor.
+        const first = ROW_TOP.C;
+        const step = lines > 1 ? (ROW_TOP.G - first) / (lines - 1) : 0;
+        return { height: flat, top: (i) => `${(lines === 3 ? Object.values(ROW_TOP)[i] : first + i * step) * 100}%` };
+    }
     const lift = CROWN_LIFT * (figurePct / 100) * width;
     const first = LABEL_PX + lift + GAP_PX;
     const pitch = figure + lift + GAP_PX;
-    const need = first + 2 * pitch + figure + BOTTOM_PX;
+    const need = first + (lines - 1) * pitch + figure + BOTTOM_PX;
     const height = Math.max(flat, need);
     // Room to spare spreads the rows out, a little above the centers too.
     const spare = height - need;
-    return { height, top: (pos) => `${first + spare * 0.2 + ROW_INDEX[pos] * (pitch + spare * 0.3)}px` };
+    const gap = lines > 1 ? spare * 0.6 / (lines - 1) : 0;
+    return { height, top: (i) => `${first + spare * 0.2 + i * (pitch + gap)}px` };
 }
 
 /**
@@ -210,14 +219,14 @@ function CaptainCrown({ captain, onClick }) {
 }
 
 /** A small x in a player's corner that takes him out of the team. */
-function RemoveButton({ onClick, className = '', style }) {
+function RemoveButton({ onClick, className = '', style, title = 'Remove from the team' }) {
     return (
         <button
             type="button"
             onClick={onClick}
             onPointerDown={(e) => e.stopPropagation()}
-            title="Remove from the team"
-            aria-label="Remove from the team"
+            title={title}
+            aria-label={title}
             className={`absolute z-10 rounded-full flex items-center justify-center bg-[#0a0812]/90 border border-white/20 text-gray-300
                 hover:bg-red-500 hover:border-red-400 hover:text-white transition-colors shadow-lg ${className}`}
             style={style}
@@ -241,12 +250,28 @@ function StartedMark({ className = '', style }) {
     );
 }
 
-/** A player's price - for building a team. */
+/** A player's price - for building a team - and his row's `tag` (the optimizer's game day). */
 function PriceLine({ row, style, className = '' }) {
     return (
         <div className={`text-gray-500 whitespace-nowrap ${className}`} style={style}>
             {typeof row.cr === 'number' ? `${row.cr.toFixed(1)} CR` : ''}
+            {row.tag ? <span className="text-gray-400"> · {row.tag}</span> : null}
         </div>
+    );
+}
+
+// A move the team optimizer suggests, on the player it moves: bought, or sold.
+const MARK = {
+    in: { text: 'IN', tone: 'bg-emerald-500 text-emerald-950 border-emerald-200/60', title: 'Bought in this plan' },
+    out: { text: 'SELL', tone: 'bg-rose-500 text-white border-rose-200/60', title: 'Sold in this plan' },
+};
+function MoveMark({ mark, className = '', style }) {
+    const m = MARK[mark];
+    if (!m) return null;
+    return (
+        <span title={m.title} className={`absolute z-10 rounded border px-1 font-extrabold tracking-wide shadow-lg ${m.tone} ${className}`} style={style}>
+            {m.text}
+        </span>
     );
 }
 
@@ -363,7 +388,7 @@ function DragGhost({ drag }) {
  * starter has a crown to tap for the armband and an x in the corner. A player whose game
  * has started while the round is on (`row.started`) has a lock there instead.
  */
-function Starter({ row, photo, left, top, width, narrow, tiny, now, lastEvent, onTap, onCaptain, onRemove, expected, past, dragProps, dragging, dropOver }) {
+function Starter({ row, photo, left, top, width, narrow, tiny, now, lastEvent, onTap, onCaptain, onRemove, removeTitle, mark, expected, past, dragProps, dragging, dropOver }) {
     const size = `${width}cqw`;
     // On a phone the plate's type is set in px: the floor is too small for cqw to read.
     const type = narrow
@@ -387,6 +412,7 @@ function Starter({ row, photo, left, top, width, narrow, tiny, now, lastEvent, o
                     <Bust url={photoUrl(photo, 240)} name={row.player.PlayerName} captain={row.captain} size={size} />
                     <Bubble event={lastEvent} factor={row.factor} now={now} />
                     <InjuryCorner row={row} className={narrow ? 'left-[4%] top-[3%]' : 'left-[10%] top-[3%]'} />
+                    <MoveMark mark={mark} className={narrow ? 'right-[4%] bottom-[6%]' : 'right-[10%] bottom-[6%]'} style={{ fontSize: narrow ? '9px' : 'max(9px, 1.1cqw)' }} />
                 </div>
                 <div
                     className={`relative -mt-1 ${narrow ? 'px-1' : 'px-1.5'} py-1 rounded-xl bg-[#0a0812]/90 border shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-colors
@@ -420,6 +446,7 @@ function Starter({ row, photo, left, top, width, narrow, tiny, now, lastEvent, o
             {onRemove ? (
                 <RemoveButton
                     onClick={onRemove}
+                    title={removeTitle}
                     className={narrow ? 'right-[4%]' : 'right-[10%]'}
                     style={{ top: 'calc(var(--fig) * 0.03)', width: narrow ? '24px' : 'max(20px, 2.8cqw)', height: narrow ? '24px' : 'max(20px, 2.8cqw)' }}
                 />
@@ -490,10 +517,13 @@ function TileName({ pos, name, corner }) {
  * is on, My Teams passes only the armband and the moves (subs, no transfers), and a
  * starter whose game has started gets no crown to tap: he can't take the armband. `photos` maps PlayerKey to a headshot
  * URL and `crests` a club to its crest (the coach's tile), both from /api/headshots.
+ * A watchlist is drawn the same way, with as many starters and bench players as it has.
+ * The team optimizer adds `marks` (a Map of key -> 'in' | 'out': a player its plan buys
+ * or sells), `removeTitle` (what the x does there) and a row's `tag` beside his price.
  */
 export default function TeamCourt({
     group, photos = {}, crests = {}, now, lastEvent, editable = false, expected = false, past = false,
-    onToggleCaptain, onToggleBench, onRemove, onOpenPlayer, onAddPlayers, onPickCoach, onSwap,
+    onToggleCaptain, onToggleBench, onRemove, removeTitle, marks, onOpenPlayer, onAddPlayers, onPickCoach, onSwap,
 }) {
     // Editable teams can be rearranged by dragging: a player onto another swaps them (a
     // starter with a bench player, or two on the bench - which is how the sixth man
@@ -547,16 +577,24 @@ export default function TeamCourt({
     // Rows by position, the best of three in the middle as on the card.
     const rows = { C: [], F: [], G: [] };
     for (const r of starters) (rows[r.player.position] ?? rows.F).push(r);
-    const shapes = Object.fromEntries(Object.entries(rows).map(([pos, list]) => [pos, rowShape(list.length, narrow)]));
-    const widest = Math.max(FIGURE_CQW, ...Object.keys(rows).filter(p => rows[p].length).map(p => shapes[p].width));
-    const layout = courtLayout(box.width, box.figure, widest);
-    const placed = [];
-    for (const [pos, list] of Object.entries(rows)) {
+    // Each position's line, basket end first - kept when empty, so a team's rows stand
+    // where the card has them - split evenly into lines of at most five.
+    const lines = [];
+    for (const list of Object.values(rows)) {
         const sorted = [...list].sort((a, b) => (b.countedAvg ?? 0) - (a.countedAvg ?? 0));
-        const ordered = sorted.length === 3 ? [sorted[1], sorted[0], sorted[2]] : sorted;
-        const { width, spread } = shapes[pos];
-        ordered.forEach((r, i) => placed.push({ row: r, left: 0.5 + spread[i], top: layout.top(pos), width }));
+        const count = Math.max(1, Math.ceil(sorted.length / LINE_MAX));
+        const size = Math.ceil(sorted.length / count);
+        for (let i = 0; i < count; i += 1) lines.push(sorted.slice(i * size, (i + 1) * size));
     }
+    const shapes = lines.map(line => rowShape(line.length, narrow));
+    const widest = Math.max(FIGURE_CQW, ...shapes.filter((_, i) => lines[i].length).map(sh => sh.width));
+    const layout = courtLayout(box.width, box.figure, widest, lines.length);
+    const placed = [];
+    lines.forEach((line, li) => {
+        const ordered = line.length === 3 ? [line[1], line[0], line[2]] : line;
+        const { width, spread } = shapes[li];
+        ordered.forEach((r, i) => placed.push({ row: r, left: 0.5 + spread[i], top: layout.top(li), width }));
+    });
     const formation = ['G', 'F', 'C'].map(p => rows[p].length).join('-');
 
     const tap = (row) => {
@@ -580,7 +618,7 @@ export default function TeamCourt({
             >
                 <CourtLines depth={box.width ? (W * layout.height) / box.width : H} halfway={!narrow} />
                 <div className="absolute top-[2.4%] left-[2%] font-extrabold uppercase tracking-[0.15em] text-violet-300" style={{ fontSize: 'max(10px, 1.3cqw)' }}>
-                    Starting five{starters.length ? <> · <b className="text-white">{formation}</b></> : null}
+                    {starters.length > STARTERS ? 'Starters' : 'Starting five'}{starters.length ? <> · <b className="text-white">{formation}</b></> : null}
                     <span className="ml-2 normal-case tracking-normal font-mono text-white">
                         {fmt(starters.reduce((s, r) => s + (r.counted ?? 0), 0))}
                     </span>
@@ -605,6 +643,8 @@ export default function TeamCourt({
                         onTap={() => tap(row)}
                         onCaptain={editable && onToggleCaptain && (row.captain || !row.started) ? () => onToggleCaptain(row.key) : undefined}
                         onRemove={editable && onRemove ? () => onRemove(row.key) : undefined}
+                        removeTitle={removeTitle}
+                        mark={marks?.get(row.key)}
                     />
                 ))}
                 {editable && onAddPlayers && starters.length < STARTERS && (
@@ -635,6 +675,7 @@ export default function TeamCourt({
                                 <Bust url={photoUrl(photos[row.key], 140)} name={row.player.PlayerName} size="128px" />
                                 <Bubble event={lastEvent?.get(row.key)} factor={row.factor} now={now} />
                                 <InjuryCorner row={row} className="left-1.5 bottom-1" />
+                                <MoveMark mark={marks?.get(row.key)} className="right-1.5 bottom-1 text-[9px]" />
                             </div>
                             <TileName corner={!sixUp} pos={row.player.position || '?'} name={surname(row.player.PlayerName)} />
                             <div className="w-full flex items-center justify-center gap-1 text-[11px] text-gray-400 whitespace-nowrap">
@@ -656,7 +697,7 @@ export default function TeamCourt({
                             </div>
                         </Tile>
                         {editable && onRemove ? (
-                            <RemoveButton onClick={() => onRemove(row.key)} className="top-1.5 right-1.5 w-[22px] h-[22px]" />
+                            <RemoveButton onClick={() => onRemove(row.key)} title={removeTitle} className="top-1.5 right-1.5 w-[22px] h-[22px]" />
                         ) : row.started && <StartedMark className="top-1.5 right-1.5 w-[22px] h-[22px]" />}
                     </div>
                 ))}
@@ -668,6 +709,7 @@ export default function TeamCourt({
                 ))}
                 {coach ? (
                     <Tile compact={!sixUp} tone="!border-violet-500/30" onClick={editable ? onPickCoach : undefined}>
+                        <MoveMark mark={marks?.get(coach.key)} className="top-1.5 right-1.5 text-[9px]" />
                         <div className={`${TILE_PHOTO} flex items-center justify-center`}>
                             <div className="absolute w-[88px] h-[88px] rounded-full" style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.5), rgba(139,92,246,0) 70%)' }} />
                             {crests[coach.code] ? (

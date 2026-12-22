@@ -165,15 +165,18 @@ export const fetchCoaches = (season) =>
 // `options` picks how players are valued: { method: 'form' | 'average' | 'model' } and,
 // for 'form', the Recommendations settings it computes from (alpha, last_x_games,
 // weight_matchup). Cached per combination.
+// `horizon` (1-4) adds each player's and coach's number for that many rounds from the
+// next one (`rounds`, `by_round`) - what the team optimizer plans with.
 export const fetchExpected = (season, options = {}) => {
-    const { method = 'model', alpha, last_x_games, weight_matchup } = options;
+    const { method = 'model', alpha, last_x_games, weight_matchup, horizon } = options;
     const params = method === 'form'
         ? { season, method, alpha, last_x_games, weight_matchup }
         : { season, method };
+    if (horizon) params.horizon = horizon;
     return cached(
         `expected:${JSON.stringify(params)}`,
         () => client.get(`${API_URL}/expected`, { params }),
-        { round: null, players: {}, coaches: {} }
+        { round: null, players: {}, coaches: {}, rounds: [] }
     );
 };
 

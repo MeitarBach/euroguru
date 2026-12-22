@@ -362,23 +362,27 @@ def get_defense_vs_position(
 @app.get("/api/expected")
 def get_expected(
     season: str = DEFAULT_SEASON,
-    method: str = Query("model", pattern="^(form|average|model)$"),
+    method: str = Query("model", pattern="^(form|average|model|research)$"),
     alpha: float = Query(0.85, ge=0.5, le=1.0),
     last_x_games: int = Query(5, ge=1, le=100),
     weight_matchup: float = Query(DEFAULT_MATCHUP_WEIGHT, ge=0.0, le=1.0),
+    horizon: Optional[int] = Query(None, ge=1, le=4),
 ):
     """
     My Teams' numbers: what every priced player and every coach is expected to score in
     the next round, keyed like the Live tab's lineups ("id:<n>" players, "coach:<n>"
     coaches). `method` picks how players are valued - "form" (the Recommendations tab's
     Exp Weighted FPT with these alpha / last_x_games, moved by the next opponent at
-    weight_matchup), "average" or "model". See utils/expected.py.
+    weight_matchup), "average", "model" or "research" (the data run's machine-learned
+    blend). `horizon` adds each round's value for that many rounds from the next one - the
+    team optimizer's input. See utils/expected.py.
     """
     if season not in DATA_FILES:
         raise HTTPException(status_code=404, detail="Season not found")
     try:
         return cached_expected_payload(season, lambda: get_data(season), list_bucket(), method=method,
-                                       alpha=alpha, last_x_games=last_x_games, weight_matchup=weight_matchup)
+                                       alpha=alpha, last_x_games=last_x_games, weight_matchup=weight_matchup,
+                                       horizon=horizon)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="The schedule is not built for this season yet")
 

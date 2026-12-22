@@ -3,13 +3,14 @@ import React, { useLayoutEffect, useRef } from 'react';
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * A number that counts to its new value and flashes green or red on the way.
+ * A number that counts to its new value and flashes green or red on the way (not with
+ * `flash={false}`: a choice being browsed, not a score that moved).
  *
  * The tween writes straight to the element rather than through state: sixty renders a
  * second per card would be wasted work, and React never renders children here, so
  * nothing it does can fight the animation.
  */
-export default function AnimatedNumber({ value, decimals = 1, duration = 650, className = '' }) {
+export default function AnimatedNumber({ value, decimals = 1, duration = 650, flash = true, className = '' }) {
     const ref = useRef(null);
     const shown = useRef(null);
 
@@ -28,10 +29,12 @@ export default function AnimatedNumber({ value, decimals = 1, duration = 650, cl
             return undefined;
         }
 
-        // Restart the flash even if the last one is still running.
-        el.classList.remove('live-flash-up', 'live-flash-down');
-        void el.offsetWidth;
-        el.classList.add(to > from ? 'live-flash-up' : 'live-flash-down');
+        if (flash) {
+            // Restart the flash even if the last one is still running.
+            el.classList.remove('live-flash-up', 'live-flash-down');
+            void el.offsetWidth;
+            el.classList.add(to > from ? 'live-flash-up' : 'live-flash-down');
+        }
 
         const started = performance.now();
         let frame = requestAnimationFrame(function step(t) {
@@ -42,7 +45,7 @@ export default function AnimatedNumber({ value, decimals = 1, duration = 650, cl
             if (k < 1) frame = requestAnimationFrame(step);
         });
         return () => cancelAnimationFrame(frame);
-    }, [value, decimals, duration]);
+    }, [value, decimals, duration, flash]);
 
     return <span ref={ref} className={`tabular-nums ${className}`} />;
 }

@@ -4,6 +4,7 @@ Check that a fetch landed in the dev bucket correctly, before it is promoted.
     python verify.py snapshot      # before the fetch: remember what dev holds
     python verify.py check         # after it: what is new, and is it right
     python verify.py check --local-api   # also ask the local API (localhost:8000)
+    python verify.py research      # the research model's predictions in dev (stage 2b)
 
 Run from backend/ with its venv (it imports the backend's own S3 and data code).
 `check` exits non-zero on any FAIL and prints TOP_SCORER=<name> for the browser step.
@@ -16,6 +17,8 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import pandas as pd
 
 sys.path.insert(0, os.getcwd())
 
@@ -303,12 +306,58 @@ def check(local_api=False):
     return 1 if rep.failed else 0
 
 
+def check_research():
+    """
+    The research model's predictions in dev (research/expected_model/predict.py, uploaded
+    by run_dev_fetch.py --research): made for the round the app plans next from every
+    stored game, a prediction for nearly every priced player who has played, sane values.
+    My Teams marks them out of date otherwise; this catches it before promote.
+    """
+    import contextlib
+    import io
+
+    from utils.expected import RESEARCH_KEY, next_round, player_pool
+
+    rep = Report()
+    key = RESEARCH_KEY.format(season=SEASON)
+    preds = _quiet_load(key)
+    if preds.empty:
+        rep.line("FAIL", "research file", f"{key} is not in dev - run stage 2b")
+        print("\nRESULT: FAIL")
+        return 1
+    with contextlib.redirect_stdout(io.StringIO()):
+        from main import get_data
+        games = get_data(SEASON)
+    rnd, _ = next_round(games, _quiet_load(SCHEDULE))
+    latest = str(games["GameDate"].dropna().astype(str).max())
+    made_for, through = int(preds["made_for"].iloc[0]), str(preds["trained_through"].iloc[0])
+    print(f"{key}: {len(preds)} rows, model {preds['model'].iloc[0]}, made {preds['made_at'].iloc[0]}\n")
+    rep.line("PASS" if made_for == rnd else "FAIL", "made for", f"round {made_for} (the app's next round: {rnd})")
+    rep.line("PASS" if through == latest else "FAIL", "trained through", f"{through} (latest stored game: {latest})")
+    pool = player_pool(games)
+    played = pool[pd.to_numeric(pool["GamesPlayed"], errors="coerce").fillna(0) >= 1]
+    coverage = played["PlayerKey"].isin(set(preds["PlayerKey"])).mean() if len(played) else 0.0
+    rep.line("PASS" if coverage >= 0.95 else "FAIL", "coverage", f"{coverage:.0%} of {len(played)} priced players who have played")
+    fpt = pd.to_numeric(preds["fpt"], errors="coerce")
+    sane = fpt.notna().all() and fpt.between(-5, 60).all()
+    rounds = sorted(int(r) for r in preds["Round"].unique())
+    rep.line("PASS" if sane else "FAIL", "values", f"fpt {fpt.min():.1f} to {fpt.max():.1f}, rounds {rounds}")
+    top = preds[preds["Round"] == made_for].sort_values("fpt", ascending=False).head(5)
+    print(f"\nTop 5, round {made_for}:")
+    for r in top.itertuples(index=False):
+        print(f"  {r.PlayerName:<20} {r.Team:<4} {'vs' if r.Home else '@'} {r.Opp:<4} {r.fpt:>5.1f}")
+    print("\nRESULT: " + ("FAIL - do not promote" if rep.failed else "PASS"))
+    return 1 if rep.failed else 0
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "snapshot":
         snapshot()
     elif cmd == "check":
         sys.exit(check(local_api="--local-api" in sys.argv))
+    elif cmd == "research":
+        sys.exit(check_research())
     else:
         print(__doc__)
         sys.exit(2)

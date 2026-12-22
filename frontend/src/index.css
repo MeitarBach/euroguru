@@ -163,3 +163,20 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .live-flash-up, .live-flash-down { animation: none; }
 }
+
+/* The team optimizer: a press that gives, ideas dealt one after another. */
+.press, .idea-card { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms ease, background-color 150ms ease, box-shadow 200ms ease, color 150ms ease; }
+.press:active:not(:disabled), .idea-card:active { transform: scale(0.97); }
+.idea-card, .idea-in { animation: idea-in 280ms cubic-bezier(0.23, 1, 0.32, 1) backwards; }
+.idea-in { animation-delay: calc(var(--i, 0) * 40ms); }
+@keyframes idea-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) {
+  .idea-card, .idea-in { animation: none; }
+  .press:active:not(:disabled), .idea-card:active { transform: none; }
+}
+
+.no-spin { appearance: textfield; -moz-appearance: textfield; }
+.no-spin::-webkit-inner-spin-button, .no-spin::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
