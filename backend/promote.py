@@ -38,7 +38,7 @@ PROD_BUCKET = os.environ.get("PROD_BUCKET_NAME", "euroguru-prod")
 
 # Exactly the keys the running app reads - see data_processing._resolve_cr_key,
 # _load_first_available and _build_merged_frame, plus cr_history, defense_vs_position,
-# the coaches and the schedule.
+# the coaches, the schedule and the research model's predictions (utils/expected.py).
 # The undated legacy player_cr_data.csv is deliberately absent, which _CR_KEY_RE is
 # written to never match. So are the dated defense_vs_position_YYYY-MM-DD.csv files
 # a retired Dunkest fetcher left in dev: the season rollup below replaced them.
@@ -51,6 +51,9 @@ PROMOTE_PATTERNS = [
     re.compile(r"^coaches_\d{4}\.csv$"),
     re.compile(r"^schedule_\d{4}\.csv$"),
     re.compile(r"^injury_report\.csv$"),
+    # The research model's predictions (research/expected_model/predict.py), rewritten
+    # by every data run - so not append-only.
+    re.compile(r"^expected_research_\d{4}\.csv$"),
 ]
 
 # Files the app treats as append-only. A shrink here means something went wrong

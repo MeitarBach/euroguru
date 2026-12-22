@@ -129,6 +129,44 @@ def run_schedule(season):
     return 0
 
 
+def run_research(path, season=CURRENT_SEASON):
+    """
+    Upload the research model's predictions (research/expected_model/predict.py) to the
+    dev bucket - after checking they were made from what dev holds now: for the round the
+    app plans next, from every stored game. My Teams serves them as "Research model"
+    (utils/expected.py), so a stale file would show stale numbers as current.
+
+        python run_dev_fetch.py --research ../research/expected_model/data/expected_research_2026.csv
+    """
+    import contextlib
+    import io
+
+    import pandas as pd
+    from utils.expected import RESEARCH_KEY, next_round
+    from utils.s3_utils import load_from_s3, save_to_s3
+
+    df = pd.read_csv(path)
+    needed = {"PlayerKey", "Round", "fpt", "p_play", "model", "made_for", "trained_through", "made_at"}
+    if needed - set(df.columns) or df.empty:
+        print(f"Refusing: {path} is not predict.py's output (missing {sorted(needed - set(df.columns)) or 'rows'}).")
+        return 1
+    with contextlib.redirect_stdout(io.StringIO()):
+        from main import get_data
+        games = get_data(season)
+        rnd, _ = next_round(games, load_from_s3(f"schedule_{season}.csv"))
+    latest = str(games["GameDate"].dropna().astype(str).max())
+    made_for, through = int(df["made_for"].iloc[0]), str(df["trained_through"].iloc[0])
+    if made_for != rnd or through != latest:
+        print(f"Refusing: the predictions are for round {made_for} from games through {through}, but dev's next "
+              f"round is {rnd} and its latest game {latest}. Re-run dump_data.py, build_dataset.py and predict.py.")
+        return 1
+    key = RESEARCH_KEY.format(season=season)
+    save_to_s3(key, df)
+    print(f"Saved {key}: {len(df)} predictions for {df['PlayerKey'].nunique()} players, rounds "
+          f"{sorted(int(r) for r in df['Round'].unique())}, made for round {made_for} from games through {through}.")
+    return 0
+
+
 def run_fetch():
     print("Starting manual fetch for DEV bucket...")
 
@@ -219,6 +257,8 @@ if __name__ == "__main__":
         idx = sys.argv.index("--backfill")
         season = sys.argv[idx + 1] if len(sys.argv) > idx + 1 else CURRENT_SEASON
         sys.exit(run_backfill(season))
+    if "--research" in sys.argv:
+        sys.exit(run_research(sys.argv[sys.argv.index("--research") + 1]))
     if "--schedule" in sys.argv:
         idx = sys.argv.index("--schedule")
         season = sys.argv[idx + 1] if len(sys.argv) > idx + 1 else CURRENT_SEASON

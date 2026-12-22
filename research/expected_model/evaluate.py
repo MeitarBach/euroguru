@@ -47,7 +47,12 @@ SETS = {
 
 
 def load():
-    d = pd.read_csv(DATA / "dataset.csv", parse_dates=["date"])
+    return prepare(pd.read_csv(DATA / "dataset.csv", parse_dates=["date"]))
+
+
+def prepare(d):
+    """The derived columns every model reads (positions, crosses, teammates), sorted by
+    date - for dataset.csv here, and for it plus the upcoming rows in predict.py."""
     for p in "GFC":
         d[f"pos_{p}"] = (d["pos"] == p).astype(int)
     d["x_avail_avg"] = d["avail_l5"] * d["avg"]
@@ -306,7 +311,9 @@ def make_gru(d, seqs, length=10):
         for i in idx:
             h = hist[-length:]
             seq[i, length - len(h):] = h
-            hist.append((float(played[i]), y[i] / 10, mins[i] / 40))
+            # An upcoming game (predict.py) has no result yet: it never joins the history.
+            if np.isfinite(y[i]):
+                hist.append((float(played[i]), y[i] / 10, mins[i] / 40))
 
     def run(tr, te, F):
         a, b = table(tr, te, F)

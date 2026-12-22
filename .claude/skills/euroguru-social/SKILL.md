@@ -5,7 +5,10 @@ description: EuroGuru's X/Twitter assistant, run on demand. Prepares the posts t
 
 # EuroGuru social
 
-The user posts and replies **by hand** on @EuroGuruFantasy. This skill never posts.
+The user posts and replies **by hand** on @EuroGuruFantasy. This skill never posts,
+with **one standing exception**: the round's **room-winner post**, which it publishes
+itself on every after-round run (see "Auto-post the room winner" below; the user's
+instruction of 20 Dec 2026). Every other post stays by hand.
 Its job: have everything ready, say what to do in what order, and help with replies.
 
 ## When triggered: prepare and brief
@@ -40,6 +43,8 @@ Its job: have everything ready, say what to do in what order, and help with repl
    [originals.md](originals.md) (the section below is the short version). A batch that
    already has `ORIGINALS.md` keeps its originals: list them again, make new ones only
    when the user asks.
+3b. **Auto-post the room winner** when this run made a room-winner post (an after-round
+   run) - do it before the brief, by "Auto-post the room winner" below.
 4. Brief the user, short:
    - **Post now:** the core posts due now - image path + text, ready to copy.
    - **✦ Originals:** a compact table - time, title, format, image path (the texts are in
@@ -82,6 +87,31 @@ image and the text never change wording, only the data:
   instead of the template's (the image stays the template); measure with `x_length`, ≤280.
   Round 11's, the first, is the example: "Every week we'll shout out the room's winner of
   the round and break down their team 👑 …".
+
+## Auto-post the room winner (standing permission, this post only)
+The user told me to publish the room-winner post myself after every round. It covers
+only `room-winner`: the image + text and then the link as the first reply. Never post
+anything else without being asked, and never reply to, like or follow anyone.
+1. **Check first.** Open `social/round-XX/post/room-winner/post.md` and the image with
+   Read. If the winner is the house team and a community winner was wanted, or the
+   board file is missing or looks wrong, don't post: say why.
+2. **Browser.** The X account is signed in on Chrome **Browser 1** (deviceId 92c8214d…,
+   eurogurufantasy@gmail.com), not Browser 2: `list_connected_browsers`,
+   `select_browser`, then `tabs_context_mcp` and use a tab of that group. If X shows a
+   login page, stop and tell the user to sign in there; never enter credentials.
+3. **No duplicates.** Open https://x.com/EuroGuruFantasy first; if a post that starts
+   "Shout out to the Guru's room winner" for this round is already there, skip posting.
+4. **Post.** `https://x.com/compose/post` → click the text box, `type` the exact
+   `post.md` text (the "## Post" block) → `find` the hidden file input and
+   `file_upload` the PNG → wait for the image preview → click **Post** by its ref
+   (a coordinate click once did nothing; check the profile before a second click).
+5. **Reply with the link.** Open the new post (its "View" link, or the profile), click
+   the reply box, type the "Then reply to your own post with" text, click **Reply**.
+6. **Verify.** Reload the post and scroll: the post, its image and the reply must all
+   be there. Report the post's URL in the brief; say plainly if any step failed.
+7. Timing: post right after the run, even if `post.md` suggests a later hour, unless
+   the user said to wait. Note in the brief that it is already live, in Athens time.
+8. Mention that the winner's own X handle isn't tagged (the user can reply and tag).
 
 ## Originals (✦): 3-4 out-of-the-box posts every run
 The catalogue repeats its shapes every round; originals don't. Each is **one surprising,

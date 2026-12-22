@@ -385,14 +385,15 @@ def post_hot(ctx):
     if not rows:
         return None
     r = ctx["round"]
-    season = {name_parts(p["PlayerName"]): p.get("Average_Score") for p in ctx["season"]}
+    # By PlayerKey: namesakes share (initial, surname) - M. Wright (MIL) got M. Wright (DUB)'s 9.4.
+    season = {p["PlayerKey"]: p.get("Average_Score") for p in ctx["season"]}
     return {
         "title": "Who's hot going into the round",
         "subtitle": "Best average FPT over each player's last 3 games",
         "body": photo_body([{"pos": p["position"], "name": p["PlayerName"], "team": el_code(p), "line": el_code(p),
                              "big": num(p["Average_Score"]), "unit": "last 3",
-                             "meta": [f"season <b>{num(season[name_parts(p['PlayerName'])])}</b>"
-                                      if season.get(name_parts(p["PlayerName"])) is not None else "",
+                             "meta": [f"season <b>{num(season[p['PlayerKey']])}</b>"
+                                      if season.get(p["PlayerKey"]) is not None else "",
                                       cr_meta(p["CR"])]} for p in rows]),
         "hook": f"🔥 Hottest players before Round {r} (last 3 games), via EuroGuru:",
         "hook_he": f"🔥 הכי חמים לפני מחזור {r} (3 משחקים אחרונים), לפי EuroGuru:",

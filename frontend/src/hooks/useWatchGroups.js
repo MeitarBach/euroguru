@@ -139,6 +139,25 @@ export default function useWatchGroups() {
             : g)));
     }, [groups, save]);
 
+    // Two players trade places (a drag on the court): a starter and a bench player swap
+    // roles - the incoming starter takes the armband if the captain goes to the bench -
+    // and two bench players swap order, which is how the sixth man changes.
+    const swap = useCallback((groupId, a, b) => {
+        save(groups.map(g => {
+            if (g.id !== groupId || a === b || !g.keys.includes(a) || !g.keys.includes(b)) return g;
+            const aBench = g.bench.includes(a);
+            const bBench = g.bench.includes(b);
+            if (aBench && bBench) return { ...g, bench: g.bench.map(k => (k === a ? b : k === b ? a : k)) };
+            if (!aBench && !bBench) return g;
+            const [starter, benched] = aBench ? [b, a] : [a, b];
+            return {
+                ...g,
+                bench: g.bench.map(k => (k === benched ? starter : k)),
+                captain: g.captain === starter ? benched : g.captain,
+            };
+        }));
+    }, [groups, save]);
+
     const toggle = useCallback((groupId, key) => {
         const group = groups.find(g => g.id === groupId);
         return group?.keys.includes(key) ? remove(groupId, key) : add(groupId, key);
@@ -189,7 +208,7 @@ export default function useWatchGroups() {
 
     return {
         groups, selected, select, allKeys,
-        add, remove, toggle, toggleBench, toggleCaptain, toggleCoach, makeSixth, create, rename, destroy,
+        add, remove, toggle, swap, toggleBench, toggleCaptain, toggleCoach, makeSixth, create, rename, destroy,
         atLimit, limit: locked ? FREE_WATCH_LIMIT : null,
     };
 }
