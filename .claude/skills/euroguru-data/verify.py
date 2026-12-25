@@ -2,6 +2,8 @@
 Check that a fetch landed in the dev bucket correctly, before it is promoted.
 
     python verify.py snapshot      # before the fetch: remember what dev holds
+    python verify.py snapshot --prod   # compare with what prod holds instead: everything
+                                   # not promoted yet is checked (run_after_games.py)
     python verify.py check         # after it: what is new, and is it right
     python verify.py check --local-api   # also ask the local API (localhost:8000)
     python verify.py research      # the research model's predictions in dev (stage 2b)
@@ -42,12 +44,12 @@ LOCAL_API = "http://localhost:8000/api"
 UA = {"User-Agent": "Mozilla/5.0"}
 
 
-def _quiet_load(name):
+def _quiet_load(name, bucket=None):
     """load_from_s3 prints a line per file; keep the report readable."""
     import contextlib
     import io
     with contextlib.redirect_stdout(io.StringIO()):
-        return load_from_s3(name)
+        return load_from_s3(name, bucket) if bucket else load_from_s3(name)
 
 
 def _get_json(url, data=None, headers=None):
@@ -62,8 +64,9 @@ def _fantasy_keys(df):
     return sorted({f"{int(r)}:{p}" for r, p in zip(df["GameCode"], df["PlayerID"])})
 
 
-def snapshot():
-    stats, fantasy = _quiet_load(STATS), _quiet_load(FANTASY)
+def snapshot(prod=False):
+    bucket = os.environ.get("PROD_BUCKET_NAME", "euroguru-prod") if prod else None
+    stats, fantasy = _quiet_load(STATS, bucket), _quiet_load(FANTASY, bucket)
     state = {
         "games": sorted(int(g) for g in stats["GameCode"].unique()) if not stats.empty else [],
         "stats_rows": len(stats),
@@ -73,7 +76,7 @@ def snapshot():
     }
     with open(STATE, "w") as f:
         json.dump(state, f)
-    print(f"Snapshot of dev ({SEASON}): games up to {max(state['games'], default=0)}, "
+    print(f"Snapshot of {'prod' if prod else 'dev'} ({SEASON}): games up to {max(state['games'], default=0)}, "
           f"{state['stats_rows']} stat rows, fantasy round {state['fantasy_round']}, "
           f"{state['fantasy_rows']} fantasy rows -> {STATE}")
 
@@ -353,7 +356,7 @@ def check_research():
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "snapshot":
-        snapshot()
+        snapshot(prod="--prod" in sys.argv)
     elif cmd == "check":
         sys.exit(check(local_api="--local-api" in sys.argv))
     elif cmd == "research":

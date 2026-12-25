@@ -347,10 +347,11 @@ def latest_round(df):
 
 
 def fetch_and_update_fantasy_stats(data_file, competition_id=None, season_label=None,
-                                   max_rounds=45):
+                                   max_rounds=45, from_round=None):
     """
     Build a per-round game log from the EuroLeague Fantasy API and update it in S3,
-    deduplicating at the player+round level.
+    deduplicating at the player+round level. `from_round` re-reads from an older round
+    than the newest stored one, for a postponed game that has now been played.
     """
     competition_id = _competition_id(competition_id)
     season_label = season_label or f"C{competition_id}"
@@ -367,6 +368,8 @@ def fetch_and_update_fantasy_stats(data_file, competition_id=None, season_label=
         int(df["GameCode"].max()) if not df.empty and "GameCode" in df.columns else 0
     )
     start_round = max(1, last_stored_round)
+    if from_round is not None:
+        start_round = max(1, min(start_round, int(from_round)))
 
     offset = _matchday_offset(competition_id)
 
@@ -610,10 +613,15 @@ def backfill_player_stats(data_file, season_code, max_games=450, budget=None):
     return combined
 
 
-def fetch_and_update_player_stats(data_file, season_code):
+def fetch_and_update_player_stats(data_file, season_code, game_codes=None):
     """
     Fetch new game data from the Euroleague API and update the player stats file in S3
     with deduplication at the player+game level.
+
+    By default it walks upwards from the highest stored game code, which is right once
+    a round's games are all over. Game codes do not follow tip-off order, though, so a
+    run between games would skip the lower codes for good. `game_codes` names exactly
+    the finished games to fetch instead (run_after_games.py).
     """
     # Load existing data from S3
     df = load_from_s3(data_file)
@@ -625,7 +633,8 @@ def fetch_and_update_player_stats(data_file, season_code):
     last_stored_game_code = df['GameCode'].max() if not df.empty else 0
 
     # Define game codes to fetch, starting from the last stored one
-    new_game_codes = range(last_stored_game_code + 1, last_stored_game_code + 1000)
+    new_game_codes = (sorted(game_codes) if game_codes is not None
+                      else range(last_stored_game_code + 1, last_stored_game_code + 1000))
     all_player_data = []
     consecutive_failures = 0  # Counter for consecutive failures
     max_failures = 5          # Stop fetching after 5 consecutive failures
@@ -644,6 +653,9 @@ def fetch_and_update_player_stats(data_file, season_code):
                 # If 'Stats' is missing, treat it as a failure
                 print(f"No stats found for gameCode={game_code}.")
                 consecutive_failures += 1
+            elif game_codes is not None and data.get('Live'):
+                # Never store a score that is still moving.
+                print(f"gameCode={game_code} is still live, not stored.")
             else:
                 # Reset failure counter on success
                 consecutive_failures = 0  
@@ -702,9 +714,9 @@ def _schedule_date(text):
         return None
 
 
-def fetch_and_save_schedule(season):
+def fetch_schedule(season):
     """
-    Fetch a season's fixture list from Euroleague and save it to S3.
+    Fetch a season's fixture list from Euroleague, without saving it.
 
     This is the only source in the app that knows which two teams met, which of them was
     at home, what date they played and which round it was - none of that exists in the
@@ -750,7 +762,12 @@ def fetch_and_save_schedule(season):
             "Played": (item.findtext("played") or "").strip().lower() == "true",
         })
 
-    schedule_df = pd.DataFrame(rows).sort_values("GameCode", ignore_index=True)
+    return pd.DataFrame(rows).sort_values("GameCode", ignore_index=True)
+
+
+def fetch_and_save_schedule(season):
+    """Fetch a season's fixture list from Euroleague (fetch_schedule) and save it to S3."""
+    schedule_df = fetch_schedule(season)
     filename = f"schedule_{season}.csv"
     save_to_s3(filename, schedule_df)
     print(f"Schedule saved to {filename} ({len(schedule_df)} fixtures, "
