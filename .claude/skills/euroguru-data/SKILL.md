@@ -9,6 +9,18 @@ Run the morning after a game night. Five stages: **fetch → check the data → 
 model's predictions → check the app → promote (after a yes)**. Stop at the first failure
 and report it - never promote data that did not pass.
 
+## Unattended (the scheduled run)
+A scheduled task runs these stages after the games with nobody watching:
+`scripts/after_games.sh` from the repo root (`backend/run_after_games.py`, which documents
+its outcomes). It promotes on its own when every check passes - the user asked for that
+for the scheduled task only. It waits while a game is on, stops on any FAIL, checks
+everything prod does not have yet rather than only what this run fetched, and replaces the
+browser part of stage 3 with `check --local-api`. When it prints `ROUNDS_SQL=<file>`, apply
+that file as in stage 4b: it holds only the rows that changed.
+
+The stages below are the run with the user there. If the scheduled run already promoted the
+night's games, say so - there is nothing left to fetch.
+
 ## Environment (every command)
 From `backend/`:
 ```bash

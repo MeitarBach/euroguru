@@ -167,7 +167,11 @@ def run_research(path, season=CURRENT_SEASON):
     return 0
 
 
-def run_fetch():
+def run_fetch(game_codes=None, from_round=None):
+    """
+    The nightly fetch. `game_codes` and `from_round` narrow it to named finished games and
+    the round to re-read from, for run_after_games.py; by default it takes whatever is new.
+    """
     print("Starting manual fetch for DEV bucket...")
 
     # CR is load-bearing: every endpoint merges it, so a failure here breaks the
@@ -182,7 +186,7 @@ def run_fetch():
     round_number = None
     try:
         fantasy_df = fetch_and_update_fantasy_stats(
-            "player_stats_fantasy_2026.csv", season_label="E2026"
+            "player_stats_fantasy_2026.csv", season_label="E2026", from_round=from_round
         )
         round_number = latest_round(fantasy_df)
         print(f"Fantasy player stats updated successfully (latest round: {round_number}).")
@@ -209,7 +213,7 @@ def run_fetch():
     # against real games. See the plan's "unvalidatable dependency" note.
     print("\n--- Fetching/Updating Player Stats (Euroleague fallback) ---")
     try:
-        fetch_and_update_player_stats("player_stats_2026.csv", "E2026")
+        fetch_and_update_player_stats("player_stats_2026.csv", "E2026", game_codes=game_codes)
         print("Player Stats updated successfully.")
     except Exception as e:
         print(f"Error updating Player Stats: {e}")

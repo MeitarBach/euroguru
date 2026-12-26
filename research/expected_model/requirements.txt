@@ -1,0 +1,7 @@
+# What dump_data.py's consumers need (build_dataset, predict, evaluate). The versions the
+# unattended run uses (scripts/after_games.sh); any recent ones work.
+lightgbm==4.7.0
+numpy==2.5.5
+pandas==3.1.2
+scikit-learn==1.10.0
+torch==2.16.0
