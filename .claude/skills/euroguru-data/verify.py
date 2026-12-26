@@ -64,9 +64,12 @@ def _fantasy_keys(df):
     return sorted({f"{int(r)}:{p}" for r, p in zip(df["GameCode"], df["PlayerID"])})
 
 
-def snapshot(prod=False):
+def snapshot(prod=False, without=()):
     bucket = os.environ.get("PROD_BUCKET_NAME", "euroguru-prod") if prod else None
     stats, fantasy = _quiet_load(STATS, bucket), _quiet_load(FANTASY, bucket)
+    # A rehearsal's games count as new, so the boxscore check covers them.
+    if without:
+        stats = stats[~stats["GameCode"].isin(without)]
     state = {
         "games": sorted(int(g) for g in stats["GameCode"].unique()) if not stats.empty else [],
         "stats_rows": len(stats),
@@ -356,7 +359,8 @@ def check_research():
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "snapshot":
-        snapshot(prod="--prod" in sys.argv)
+        without = sys.argv[sys.argv.index("--without") + 1].split(",") if "--without" in sys.argv else []
+        snapshot(prod="--prod" in sys.argv, without=[int(g) for g in without])
     elif cmd == "check":
         sys.exit(check(local_api="--local-api" in sys.argv))
     elif cmd == "research":

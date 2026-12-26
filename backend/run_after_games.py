@@ -7,6 +7,8 @@ person makes there written down. Anything that is not clean stops before the pro
 
     python run_after_games.py              # the whole run, promote included
     python run_after_games.py --dry-run    # everything up to the promote
+    python run_after_games.py --rehearse   # a dry run on the latest finished games, as if
+                                           # prod did not have them: tests a new setup
 
 Run it as often as you like (scripts/after_games.sh, on a schedule through game nights):
 it compares prod with the official schedule, so a run with nothing to do ends in seconds,
@@ -15,7 +17,7 @@ and one that was held or failed is picked up by the next. The last line says how
     AFTER_GAMES=NOTHING    prod has every finished game
     AFTER_GAMES=WAITING    a game is still on; it runs once that one is over
     AFTER_GAMES=HOLD       a source has not caught up with the games yet; the next run retries
-    AFTER_GAMES=READY      --dry-run only: passed, would have promoted
+    AFTER_GAMES=READY      --dry-run and --rehearse only: passed, would have promoted
     AFTER_GAMES=PROMOTED   prod is updated
     AFTER_GAMES=FAILED     a step or check failed; the reason is printed above
     AFTER_GAMES=UNCONFIRMED   promoted, but the live API did not show it, or the SQL failed
@@ -241,20 +243,28 @@ def confirm_prod(top, attempts=8, wait=60):
 # -------------------------------------------------------------------------------- main
 
 
-def after_games(dry_run=False):
+def after_games(dry_run=False, rehearse=False):
     schedule = fetch_schedule(SEASON)
     prod_stats = quiet_load(f"player_stats_{SEASON}.csv", PROD_BUCKET)
     if prod_stats.empty:
         # load_from_s3 answers a refused or failed read with an empty frame.
         raise Stop("FAILED", f"could not read player_stats_{SEASON}.csv from {PROD_BUCKET}")
-    waiting, live = find_games(schedule, set(prod_stats["GameCode"].astype(int)), datetime.now(timezone.utc))
+    stored = set(prod_stats["GameCode"].astype(int))
+    snapshot = ["snapshot", "--prod"]
+    if rehearse:
+        dry_run = True
+        played = schedule[schedule["Played"]]
+        latest = played.loc[played["Date"] == played["Date"].max(), "GameCode"].astype(int).tolist()
+        stored -= set(latest)
+        snapshot += ["--without", ",".join(map(str, latest))]
+    waiting, live = find_games(schedule, stored, datetime.now(timezone.utc))
     if waiting.empty:
         raise Stop("NOTHING", "prod has every finished game")
     print(f"Finished and not in prod: {games_text(waiting)}")
     if not live.empty:
         raise Stop("WAITING", f"still on: {games_text(live)}")
 
-    run(sys.executable, VERIFY, "snapshot", "--prod")
+    run(sys.executable, VERIFY, *snapshot)
     fetch(waiting)
     missing = missing_from_dev(waiting, quiet_load(f"player_stats_{SEASON}.csv"),
                                quiet_load(f"player_stats_fantasy_{SEASON}.csv"))
@@ -264,7 +274,7 @@ def after_games(dry_run=False):
     research()
     if dry_run:
         run(sys.executable, "promote.py", "--plan")
-        raise Stop("READY", f"passed, not promoted (--dry-run): {games_text(waiting)}")
+        raise Stop("READY", f"passed, not promoted (a dry run): {games_text(waiting)}")
 
     before = rounds_sql(PROD_BUCKET)
     run(sys.executable, "promote.py", "--yes")
@@ -289,7 +299,7 @@ def after_games(dry_run=False):
 def main():
     _refuse_to_write_to_prod()
     try:
-        after_games(dry_run="--dry-run" in sys.argv)
+        after_games(dry_run="--dry-run" in sys.argv, rehearse="--rehearse" in sys.argv)
     except Stop as stop:
         outcome, reason = stop.outcome, stop.reason
     except Exception as e:

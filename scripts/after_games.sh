@@ -3,7 +3,7 @@
 # such as a Claude Code cloud environment. Builds the API's Python environment when it is
 # missing, then runs it. Arguments go to run_after_games.py.
 #
-#   scripts/after_games.sh [--dry-run]
+#   scripts/after_games.sh [--dry-run | --rehearse]
 #   scripts/after_games.sh --research-env   # only the models' environment: gigabytes, so the
 #                                           # run asks for it once there is a game to process
 #
